@@ -7,6 +7,9 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Changed
+- **discord:** "Show what you're playing on Discord" starts off for new installs. Spotify's own Discord connection already shows the song, so the profile showed it twice. Anyone who already saved their settings keeps their choice, and the switch is still in Settings > Discord.
+
 ## [1.0.9] - 2026-11-14
 
 ### Fixed
