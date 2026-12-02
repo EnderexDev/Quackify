@@ -7,6 +7,8 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+## [1.0.10] - 2026-12-02
+
 ### Changed
 - **discord:** "Show what you're playing on Discord" starts off for new installs. Spotify's own Discord connection already shows the song, so the profile showed it twice. Anyone who already saved their settings keeps their choice, and the switch is still in Settings > Discord.
 
@@ -253,7 +255,8 @@ First tagged release: a Tauri 2 desktop client for Spotify (librespot playback, 
 - **release:** `npm run release` builds, signs and publishes a version (`scripts/release.mjs`). `npm run app:build` makes the official installer (NSIS only).
 - **tests:** `bench/` runs the app in a browser with Tauri mocked for React profiling. Rust tests cover the cluster parser, the meter, the waveform decoder, the Jam and Discord limits and the listening reports.
 
-[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.9...HEAD
+[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.10...HEAD
+[1.0.10]: https://github.com/EnderexDev/Quackify/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/EnderexDev/Quackify/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/EnderexDev/Quackify/compare/v1.0.7...v1.0.8
 [1.0.7]: https://github.com/EnderexDev/Quackify/compare/v1.0.6...v1.0.7
