@@ -73,15 +73,7 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
   useSleepTimer(p);
   useDiscordPresence(p, useJam());
   const [saved] = useSaved(song?.uri.startsWith("spotify:track:") ? song.uri : null);
-  // The volume as last set here, so several wheel notches between renders add up.
-  const volume = useRef(p.volume);
-  volume.current = p.volume;
-  const onVolumeWheel = (e: React.WheelEvent) => {
-    if (e.deltaY === 0) return;
-    const next = Math.min(1, Math.max(0, volume.current - Math.sign(e.deltaY) * VOLUME_STEP));
-    volume.current = next;
-    p.setVolume(next);
-  };
+  const onVolumeWheel = useVolumeWheel(p);
 
   // Re-render a few times a second while playing, so the progress bar moves.
   useEffect(() => {
@@ -356,6 +348,19 @@ function LyricsPopup({ track, onClose, onOpenPage }: { track: NowPlaying; onClos
       ))}
     </div>
   );
+}
+
+/** The mouse wheel over a volume control: up raises it, down lowers it, VOLUME_STEP a notch. */
+export function useVolumeWheel(p: { volume: number; setVolume: (v: number) => void }) {
+  // The volume as last set here, so several wheel notches between renders add up.
+  const volume = useRef(p.volume);
+  volume.current = p.volume;
+  return (e: React.WheelEvent) => {
+    if (e.deltaY === 0) return;
+    const next = Math.min(1, Math.max(0, volume.current - Math.sign(e.deltaY) * VOLUME_STEP));
+    volume.current = next;
+    p.setVolume(next);
+  };
 }
 
 /** The volume as a percentage; click it to type one. Enter or leaving sets it, Escape cancels. */

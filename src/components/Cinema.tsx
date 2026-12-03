@@ -32,7 +32,7 @@ import {
 } from "./icons";
 import { LikeButton } from "./LikeButton";
 import { openPlaylistPicker } from "./menus";
-import { VolumePercent } from "./PlayerBar";
+import { useVolumeWheel, VolumePercent } from "./PlayerBar";
 import { ProgressBar } from "./ProgressBar";
 import { Slider } from "./Slider";
 
@@ -71,6 +71,7 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
   const [, tick] = useState(0);
   const [calm, setCalm] = useState(false);
   const [lastVolume, setLastVolume] = useState(0.5);
+  const onVolumeWheel = useVolumeWheel(p);
   const calmTimer = useRef(0);
 
   const isTrack = !!song?.uri.startsWith("spotify:track:");
@@ -287,6 +288,7 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
               <DevicePicker />
               <button
                 className="icon-btn"
+                onWheel={onVolumeWheel}
                 aria-label={p.volume === 0 ? t("Unmute") : t("Mute")}
                 onClick={() => {
                   if (p.volume > 0) {
@@ -297,8 +299,8 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
               >
                 <VolumeIcon size={20} level={p.volume} />
               </button>
-              <Slider value={p.volume} onCommit={p.setVolume} live className="volume" />
-              <VolumePercent value={p.volume} onCommit={p.setVolume} onWheel={() => {}} />
+              <Slider value={p.volume} onCommit={p.setVolume} live className="volume" onWheel={onVolumeWheel} />
+              <VolumePercent value={p.volume} onCommit={p.setVolume} onWheel={onVolumeWheel} />
               <button
                 className={`icon-btn ${miniOpen ? "on" : ""}`}
                 onClick={() => {
