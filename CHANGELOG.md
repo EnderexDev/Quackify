@@ -9,6 +9,7 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ### Fixed
 - **cinema mode:** the mouse wheel over the volume (the speaker, the bar or the percent) changes it, as it already did in the player bar.
+- **cinema mode:** the hearts of liked songs in an open queue no longer show through the cinema mode as a column of hearts on the right edge.
 
 ## [1.0.10] - 2026-12-02
 

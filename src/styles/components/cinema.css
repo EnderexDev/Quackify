@@ -2,8 +2,11 @@
    it). Sizes follow the screen, so a big monitor gets a big cover and big lyrics. Always dark,
    like the player bar: the aura behind is the colour of the music in both themes. */
 
-.shell.under-cinema {
-  visibility: hidden;
+/* Every descendant too: a child that sets visibility: visible (the heart of a liked song in the
+   queue, a row's buttons on hover) would show through the cinema's see-through background. */
+.shell.under-cinema,
+.shell.under-cinema * {
+  visibility: hidden !important;
 }
 
 :root.cinema-on {
