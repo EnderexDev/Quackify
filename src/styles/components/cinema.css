@@ -193,6 +193,36 @@
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
 }
 
+/* The cover pulses with the low notes (Cinema.tsx); the step between two meter frames is smoothed. */
+.cinema-cover {
+  transition: transform 90ms linear;
+}
+
+/* The disc behind the cover turns while the song plays, with light catching its grooves so the
+   turning shows; it stops where it is on pause, and while the window is away. */
+.cinema-cover > .cover-deco {
+  background:
+    conic-gradient(from 20deg, transparent 0 20deg, rgba(255, 255, 255, 0.24) 45deg, transparent 70deg 195deg, rgba(255, 255, 255, 0.16) 225deg, transparent 255deg),
+    repeating-conic-gradient(rgba(255, 255, 255, 0.06) 0 3deg, transparent 3deg 11deg, rgba(255, 255, 255, 0.035) 11deg 13deg, transparent 13deg 29deg),
+    repeating-radial-gradient(circle closest-side, transparent 0 3px, rgba(255, 255, 255, 0.04) 3px 4px),
+    radial-gradient(circle closest-side, #404045 18%, #0f0f12 20%, #1c1c20 100%);
+  animation: cinema-disc 5s linear infinite paused;
+}
+
+.cinema.playing .cinema-cover > .cover-deco {
+  animation-play-state: running;
+}
+
+.window-away .cinema-cover > .cover-deco {
+  animation-play-state: paused;
+}
+
+@keyframes cinema-disc {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
 /* The disc pokes out to the right: leave it room so the column stays where it is. */
 .cinema.with-lyrics .cinema-cover {
   margin-right: 6%;
@@ -223,12 +253,26 @@
   white-space: nowrap;
 }
 
-/* The lyrics: five lines, the sung one big and white. */
+/* The lyrics: a window about seven lines tall over the whole song's lines, which slide up as the
+   song goes; the sung one big and white. The window reaches past the column on the right, so the
+   sung line can grow without being cut, and fades out at the top and the bottom. */
 .cinema-lyrics {
   min-width: 0;
+  height: calc(var(--ly) * 1.2 * 7 + var(--ly) * 0.55 * 6 + var(--ly) * 0.6);
+  margin-right: -6vw;
+  padding-right: 6vw;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 calc(var(--ly) * 0.5), #000 78%, transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000 calc(var(--ly) * 0.5), #000 78%, transparent);
+}
+
+.cinema-lyrics-track {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: calc(var(--ly) * 0.55);
+  padding-top: calc(var(--ly) * 0.3);
+  transition: transform 550ms var(--ease-out);
 }
 
 .cinema-line {
@@ -248,6 +292,30 @@
 
 .cinema-line.past {
   color: rgba(246, 244, 238, 0.5);
+}
+
+.cinema-line.far {
+  opacity: 0.4;
+}
+
+/* Karaoke (a setting): the sung line fills white from the left over its own time. Paused with
+   the song; Cinema.tsx starts it again where the song is when it plays. */
+.cinema-fill {
+  color: transparent;
+  background: linear-gradient(to right, var(--text) 50%, rgba(246, 244, 238, 0.55) 50%) 100% 0 / 200% 100% no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: cinema-fill linear forwards paused;
+}
+
+.cinema.playing .cinema-fill {
+  animation-play-state: running;
+}
+
+@keyframes cinema-fill {
+  to {
+    background-position: 0 0;
+  }
 }
 
 .cinema-line.active {
@@ -392,6 +460,16 @@
 /* The device picker opens upwards from the bar. */
 .cinema .devices-pop {
   bottom: 44px;
+}
+
+/* Reduced animations: the disc rests and the lyrics jump instead of sliding. The karaoke fill
+   runs in motion.css's 150ms, so the sung line just turns white. */
+.reduce-motion .cinema-cover > .cover-deco {
+  animation: none !important;
+}
+
+.reduce-motion .cinema-lyrics-track {
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

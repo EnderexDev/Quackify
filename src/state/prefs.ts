@@ -43,3 +43,6 @@ export const liveFps = pref<LiveFps>("liveFps", ["30", "60", "120", "screen"], "
 
 /** The lyrics in the cinema mode (the mic there turns them off, the cover goes to the middle). */
 export const cinemaLyrics = pref<"off" | "on">("cinemaLyrics", ["off", "on"], "on");
+
+/** The sung line in the cinema mode fills white from left to right over its time, karaoke style. */
+export const cinemaFill = pref<"off" | "on">("cinemaFill", ["off", "on"], "off");

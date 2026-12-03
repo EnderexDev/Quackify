@@ -10,7 +10,7 @@ import { Segmented } from "../components/Segmented";
 import { Toggle } from "../components/Toggle";
 import type { ProgressMode } from "../state/meter";
 import { useNav } from "../state/nav";
-import { cinemaAuto, liveFps, playerLyrics, type LiveFps } from "../state/prefs";
+import { cinemaAuto, cinemaFill, liveFps, playerLyrics, type LiveFps } from "../state/prefs";
 import { setTheme, useTheme } from "../state/theme";
 import { setMotion, useMotion } from "../state/motion";
 import { notify, toast  } from "../state/toast";
@@ -77,6 +77,7 @@ export function SettingsView({ account }: { account: Account }) {
   const nav = useNav();
   const lyricsInPlayer = playerLyrics.use();
   const cinemaOn = cinemaAuto.use() === "on";
+  const fillOn = cinemaFill.use() === "on";
   const fps = liveFps.use();
   const motion = useMotion();
   const language = useLangChoice();
@@ -259,6 +260,9 @@ export function SettingsView({ account }: { account: Account }) {
             </Row>
             <Row title={t("Cinema mode by itself")} note={t("After 5 minutes without touching Quackify while music plays, go full screen with the cover and the lyrics. F11 opens it any time.")}>
               <Toggle on={cinemaOn} onChange={(on) => cinemaAuto.set(on ? "on" : "off")} />
+            </Row>
+            <Row title={t("Karaoke lyrics in cinema mode")} note={t("The line being sung fills white from left to right as it goes.")}>
+              <Toggle on={fillOn} onChange={(on) => cinemaFill.set(on ? "on" : "off")} />
             </Row>
           </Group>
 

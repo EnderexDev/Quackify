@@ -2,15 +2,16 @@
 // lyrics big beside it (in the middle with no lyrics). A glass bar with every control shows while
 // the mouse moves and goes after 3 s still, with the main shortcuts above it; in the corner, what
 // plays next (in the last 20 s, and with the bar) and the way out. F11, Escape or the avatar menu.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { play } from "../api/spotify";
 import { activeLine, useLyrics } from "../state/lyrics";
-import { useProgressMode } from "../state/meter";
+import { onMeter, useProgressMode } from "../state/meter";
+import { useReducedMotion } from "../state/motion";
 import { useNav } from "../state/nav";
 import { t } from "../i18n";
 import { repeatLabel, usePlayerSelect, usePlayer, type NowPlaying } from "../state/player";
-import { cinemaAuto, cinemaLyrics, lyricsSize, type LyricsSize } from "../state/prefs";
+import { cinemaAuto, cinemaFill, cinemaLyrics, lyricsSize, type LyricsSize } from "../state/prefs";
 import { toast } from "../state/toast";
 import { setCinema, toggleMini, useMiniOpen } from "../state/windows";
 import { formatDuration } from "../util/format";
@@ -42,9 +43,10 @@ const CALM_MS = 3000;
 const UP_NEXT_MS = 20000;
 /** Without touching the app for this long while music plays, the cinema mode opens by itself. */
 const AUTO_MS = 5 * 60 * 1000;
-/** The sung line, one before it and three after. */
+/** The sung line sits second from the top: one line before it shows. */
 const LINES_BEFORE = 1;
-const LINES_SHOWN = 5;
+/** The karaoke fill of the last line lasts at most this long (after it the song may go on bare). */
+const LAST_FILL_MS = 6000;
 
 const SIZE_ORDER: LyricsSize[] = ["s", "m", "l"];
 
@@ -125,8 +127,6 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
   const position = p.position();
   const ending = !!song && duration > 0 && duration - position <= UP_NEXT_MS;
   const active = activeLine(l, position);
-  const start = Math.max(0, Math.min(active - LINES_BEFORE, (l?.lines.length ?? 0) - LINES_SHOWN));
-  const shown = withLyrics ? l!.lines.slice(start, start + LINES_SHOWN) : [];
   const meta = song ? [song.artists.map((a) => a.name).join(", "), !episode && song.album.name].filter(Boolean).join(" · ") : "";
   const noLyricsNote = !song
     ? ""
@@ -140,9 +140,52 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
             ? t("Lyrics not synced")
             : t("Instrumental, no lyrics");
   const sizeIndex = SIZE_ORDER.indexOf(size);
+  const fillOn = cinemaFill.use() === "on";
+  const reduced = useReducedMotion();
+
+  // The lyrics slide: every line is there, and the column moves up so the line before the sung
+  // one sits at the top. Measured after each render, since a long line wraps to two.
+  const lyricsTrack = useRef<HTMLDivElement>(null);
+  const [shift, setShift] = useState(0);
+  useLayoutEffect(() => {
+    const lines = lyricsTrack.current?.children;
+    const top = lines?.[Math.max(0, active - LINES_BEFORE)] as HTMLElement | undefined;
+    const next = top ? top.offsetTop : 0;
+    if (next !== shift) setShift(next);
+  });
+
+  // The karaoke fill of the sung line: one CSS animation as long as the line, started where the
+  // song is now. Set again when the line changes or the song pauses or plays, never while it runs
+  // (a new delay on a running animation would make it jump).
+  const fill = useMemo(() => {
+    const line = l?.lines[active];
+    if (!fillOn || !line) return null;
+    const end = l!.lines[active + 1]?.start_ms ?? Math.min(duration, line.start_ms + LAST_FILL_MS);
+    const length = Math.max(200, end - line.start_ms);
+    return { length, at: Math.min(length, Math.max(0, p.position() - line.start_ms)), key: `${active}-${p.playing}` };
+  }, [fillOn, l, active, p.playing, duration]);
+
+  // The cover pulses with the low notes, like the aura, while the meter runs (Wave and Live).
+  const songCol = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (reduced || !p.playing) return;
+    const off = onMeter((f) => {
+      const el = songCol.current?.querySelector<HTMLElement>(".cinema-cover");
+      if (!el) return;
+      const n = Math.max(1, Math.round(f.bands.length / 6));
+      const low = f.bands.slice(0, n).reduce((a, b) => a + b, 0) / n;
+      const push = Math.max(0, (low - 0.45) / 0.55);
+      el.style.transform = push > 0 ? `scale(${(1 + push * 0.05).toFixed(4)})` : "";
+    });
+    return () => {
+      off();
+      const el = songCol.current?.querySelector<HTMLElement>(".cinema-cover");
+      if (el) el.style.transform = "";
+    };
+  }, [reduced, p.playing]);
 
   return (
-    <div className={`cinema ${withLyrics ? "with-lyrics" : "centered"} ${calm ? "calm" : ""} size-${size}`} role="dialog" aria-label={t("Cinema mode")}>
+    <div className={`cinema ${withLyrics ? "with-lyrics" : "centered"} ${calm ? "calm" : ""} ${p.playing ? "playing" : ""} size-${size}`} role="dialog" aria-label={t("Cinema mode")}>
       <div className="cinema-corner">
         <UpNext show={ending || !calm} />
         <button className="cinema-exit" onClick={() => setCinema(false)}>
@@ -151,7 +194,7 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
       </div>
 
       <div className="cinema-stage">
-        <section className="cinema-song">
+        <section className="cinema-song" ref={songCol}>
           {withLyrics && <SongName t={song!} meta={meta} />}
           {song ? (
             <Cover src={song.image} kind={episode ? "show" : "album"} shaped className="cinema-cover" />
@@ -167,14 +210,26 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
         </section>
         {withLyrics && (
           <section className="cinema-lyrics" aria-live="off">
-            {shown.map((line, k) => {
-              const i = start + k;
-              return (
-                <div key={i} className={`cinema-line ${i === active ? "active" : i < active ? "past" : ""}`} onClick={() => p.seek(line.start_ms)}>
-                  {line.words || "♪"}
-                </div>
-              );
-            })}
+            <div className="cinema-lyrics-track" ref={lyricsTrack} style={{ transform: `translateY(${-shift}px)` }}>
+              {l!.lines.map((line, i) => {
+                const far = Math.abs(i - active) > 3 ? "far" : "";
+                return (
+                  <div key={i} className={`cinema-line ${i === active ? "active" : i < active ? "past" : ""} ${far}`} onClick={() => p.seek(line.start_ms)}>
+                    {i === active && fill && line.words ? (
+                      <span
+                        key={fill.key}
+                        className="cinema-fill"
+                        style={{ animationDuration: `${fill.length}ms`, animationDelay: `${-fill.at}ms` }}
+                      >
+                        {line.words}
+                      </span>
+                    ) : (
+                      line.words || "♪"
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </section>
         )}
       </div>

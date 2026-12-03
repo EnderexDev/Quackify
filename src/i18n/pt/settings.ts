@@ -36,6 +36,8 @@ export default {
   "On": "Ligado",
   "Cinema mode by itself": "Modo cinema automático",
   "After 5 minutes without touching Quackify while music plays, go full screen with the cover and the lyrics. F11 opens it any time.": "Depois de 5 minutos sem mexer no Quackify com música tocando, abre em tela cheia com a capa e a letra. O F11 abre a qualquer hora.",
+  "Karaoke lyrics in cinema mode": "Letra de karaokê no modo cinema",
+  "The line being sung fills white from left to right as it goes.": "A linha cantada vai ficando branca da esquerda para a direita, no ritmo da música.",
   "Progress bar": "Barra de progresso",
   "Live bars smoothness": "Fluidez das barras Ao vivo",
   "How many times a second the bars move. More is smoother and uses more of the processor; Screen follows your monitor.": "Quantas vezes por segundo as barras se mexem. Mais fica mais suave e usa mais o processador; Tela segue o seu monitor.",

@@ -7,6 +7,10 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Added
+- **cinema mode:** the lyrics slide up as the song goes instead of jumping a line at a time, and show more of the song. The disc behind the cover spins while the song plays and stops on pause. With the progress bar on Wave or Live, the cover pulses with the bass.
+- **cinema mode karaoke:** a new setting, "Karaoke lyrics in cinema mode" (off by default), fills the sung line white from left to right as it goes.
+
 ### Fixed
 - **cinema mode:** the mouse wheel over the volume (the speaker, the bar or the percent) changes it, as it already did in the player bar.
 - **cinema mode:** the hearts of liked songs in an open queue no longer show through the cinema mode as a column of hearts on the right edge.
