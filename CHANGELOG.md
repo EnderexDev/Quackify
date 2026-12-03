@@ -7,6 +7,8 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+## [1.0.11] - 2026-12-03
+
 ### Added
 - **cinema mode:** the lyrics slide up as the song goes instead of jumping a line at a time, and show more of the song. The disc behind the cover spins while the song plays and stops on pause. With the progress bar on Wave or Live, the cover pulses with the bass.
 - **cinema mode karaoke:** a new setting, "Karaoke lyrics in cinema mode" (off by default), fills the sung line white from left to right as it goes.
@@ -263,7 +265,8 @@ First tagged release: a Tauri 2 desktop client for Spotify (librespot playback, 
 - **release:** `npm run release` builds, signs and publishes a version (`scripts/release.mjs`). `npm run app:build` makes the official installer (NSIS only).
 - **tests:** `bench/` runs the app in a browser with Tauri mocked for React profiling. Rust tests cover the cluster parser, the meter, the waveform decoder, the Jam and Discord limits and the listening reports.
 
-[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.10...HEAD
+[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.11...HEAD
+[1.0.11]: https://github.com/EnderexDev/Quackify/compare/v1.0.10...v1.0.11
 [1.0.10]: https://github.com/EnderexDev/Quackify/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/EnderexDev/Quackify/compare/v1.0.8...v1.0.9
 [1.0.8]: https://github.com/EnderexDev/Quackify/compare/v1.0.7...v1.0.8
