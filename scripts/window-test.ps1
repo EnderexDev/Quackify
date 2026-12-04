@@ -33,7 +33,7 @@ still is that app (same exe, same start time).
 Usage (build the Dev exe first: npx tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json):
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\window-test.ps1 `
     -Exe <any worktree>\src-tauri\target\debug\quackify.exe [-Port 9333] [-Out <folder>]
-    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout] [-SkipExtras]
+    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout,rail,player] [-SkipExtras]
     [-WaitMinutes 20] [-EndLeftover]
   powershell ... -CloseToTrayOff [-SettingsFile "$env:APPDATA\dev.enderex.quackify.dev\settings.json"]
     (the settings file is kept byte for byte, changed for the run, written back and compared by hash)
@@ -69,7 +69,10 @@ param(
   # The Tauri label of the window under test.
   [string]$WindowLabel = "main",
   # "layout": the main window's layout (LayoutRun), apart from the title bar checks.
-  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout"),
+  # "rail": the rail's pinned covers and their open ring (RailRingRun).
+  # "player": the player with a fake song, episode and other device playing (PlayerRun).
+  # "blur": a measurement, not in the default list: the frame cost of blurred cards (BlurRun).
+  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "rail", "player"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
   [string]$SettingsFile = "$env:APPDATA\dev.enderex.quackify.dev\settings.json",
@@ -239,32 +242,105 @@ try {
   # The IPC recorder: every invoke the page makes goes through fetch to ipc.localhost (Tauri 2 on
   # Windows). It logs each command in window.__qtCalls (its body in __qtBodies), answers the ones in
   # cfg.block with null without sending them, answers cfg.fake[cmd] in place of the app
-  # ("__pending__" never answers), and answers localStorage.getItem for the keys in cfg.storage
-  # (nothing is written to storage).
+  # ("__pending__" never answers), and answers localStorage.getItem for the keys in cfg.storage.
+  # Optional, for the fake player (FakePlayingCfg):
+  #   cfg.events   event names the app never hears from Rust: their listen is answered here and
+  #                kept in window.__qtListen, and window.__qtEmit(event, payload) calls them, as
+  #                Rust would (runCallback with { event, id, payload })
+  #   cfg.patch    cmd -> an object merged into the app's real answer (settings_get's progress mode)
+  #   cfg.saved    uri -> liked: a spotify_query areEntitiesInLibrary for only those URIs is
+  #                answered here, and addToLibrary / removeFromLibrary are recorded, never sent
+  #   cfg.freeze   key prefixes whose localStorage.setItem and removeItem are dropped (the listening
+  #                history, and the layout keys the profile keeps)
+  #   cfg.pins     Your Library's first page answered with three real items marked pinned, a folder
+  #                second (an invented one when the library has none); window.__qtPins says which
+  # cfg is window.__qtCfg: a check may change fake or patch while the page runs.
   $script:recorder = @'
 (() => {
   const cfg = (window.__qtCfg = __CFG__);
   const calls = (window.__qtCalls = []);
   const bodies = (window.__qtBodies = []);
+  const listens = (window.__qtListen = {});
   const ok = (v) => new Response(JSON.stringify(v === undefined ? null : v), { headers: { "Tauri-Response": "ok", "Content-Type": "application/json" } });
-  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+  const parse = (b) => { try { return JSON.parse(b); } catch { return {}; } };
+  const merge = (a, b) => {
+    if (!a || typeof a !== "object" || !b || typeof b !== "object" || Array.isArray(b)) return b;
+    const out = Array.isArray(a) ? [...a] : { ...a };
+    for (const k of Object.keys(b)) out[k] = merge(a[k], b[k]);
+    return out;
+  };
+  let eventId = 1e9;
   const realFetch = window.fetch.bind(window);
   window.fetch = function (input, init) {
     const url = typeof input === "string" ? input : (input && input.url) || "";
     const m = /^(?:https?:\/\/ipc\.localhost|ipc:\/\/localhost)\/([^?#]+)/.exec(url);
     if (m) {
       const cmd = decodeURIComponent(m[1]);
+      const body = typeof (init && init.body) === "string" ? init.body : "";
       calls.push(cmd);
-      bodies.push(typeof (init && init.body) === "string" ? init.body : "");
+      bodies.push(body);
       if (cfg.block.includes(cmd)) return Promise.resolve(ok(null));
       if (has(cfg.fake, cmd)) return cfg.fake[cmd] === "__pending__" ? new Promise(() => {}) : Promise.resolve(ok(cfg.fake[cmd]));
+      if (cfg.events && cmd === "plugin:event|listen") {
+        const b = parse(body);
+        if (cfg.events.includes(b.event)) {
+          (listens[b.event] = listens[b.event] || []).push(b.handler);
+          return Promise.resolve(ok(++eventId));
+        }
+      }
+      if (cfg.events && cmd === "plugin:event|unlisten" && parse(body).eventId > 1e9) return Promise.resolve(ok(null));
+      if (cfg.saved && cmd === "spotify_query") {
+        const b = parse(body);
+        if (b.op === "addToLibrary" || b.op === "removeFromLibrary") return Promise.resolve(ok(null));
+        const uris = (b.variables && b.variables.uris) || [];
+        if (b.op === "areEntitiesInLibrary" && uris.length && uris.every((u) => has(cfg.saved, u)))
+          return Promise.resolve(ok({ lookup: uris.map((u) => ({ data: { saved: cfg.saved[u] } })) }));
+      }
+      if (cfg.pins && cmd === "spotify_query") {
+        const b = parse(body), v = b.variables || {};
+        if (b.op === "libraryV3" && !v.folderUri && !(v.filters || []).length && !v.textFilter && !v.offset && v.limit > 1)
+          return realFetch(input, init).then(async (r) => {
+            if (!r.ok) return r;
+            const d = await r.clone().json().catch(() => null);
+            if (!d) return r;
+            const lib = d && d.me && d.me.libraryV3;
+            if (!lib || !Array.isArray(lib.items)) return ok(d);
+            const isFolder = (it) => it && it.item && it.item.data && it.item.data.__typename === "Folder";
+            const others = lib.items.filter((it) => !isFolder(it) && it.item && it.item.data && it.item.data.uri);
+            const folder = lib.items.find(isFolder) || { item: { _uri: "spotify:user:qtfake:folder:0qtfake00000folder1", data: { __typename: "Folder", uri: "spotify:user:qtfake:folder:0qtfake00000folder1", name: "Pasta de teste", playlistCount: 0 } } };
+            const pins = [others[0], folder, others[1]].filter(Boolean).map((it) => ({ ...it, pinned: true }));
+            const uris = new Set(pins.map((it) => it.item.data.uri || it.item._uri));
+            lib.items = pins.concat(lib.items.filter((it) => !uris.has((it.item && it.item.data && it.item.data.uri) || (it.item && it.item._uri))).map((it) => ({ ...it, pinned: false })));
+            window.__qtPins = { folderReal: lib.items.some((it, i) => i === 1 && isFolder(it)) && !String(folder.item.data.uri).includes("qtfake"), uris: [...uris] };
+            return ok(d);
+          });
+      }
+      if (cfg.patch && has(cfg.patch, cmd))
+        return realFetch(input, init).then(async (r) => { if (!r.ok) return r; const d = await r.clone().json().catch(() => undefined); return d === undefined ? r : ok(merge(d, cfg.patch[cmd])); });
     }
     return realFetch(input, init);
+  };
+  window.__qtEmit = (event, payload) => {
+    const ids = listens[event] || [];
+    for (const id of ids) window.__TAURI_INTERNALS__.runCallback(id, { event, id: 0, payload });
+    return ids.length;
   };
   const getItem = Storage.prototype.getItem;
   Storage.prototype.getItem = function (k) {
     if (this === window.localStorage && has(cfg.storage, k)) return cfg.storage[k];
     return getItem.call(this, k);
+  };
+  const frozen = (k) => cfg.freeze && cfg.freeze.some((p) => String(k).startsWith(p));
+  const removeItem = Storage.prototype.removeItem;
+  Storage.prototype.removeItem = function (k) {
+    if (this === window.localStorage && frozen(k)) return;
+    return removeItem.call(this, k);
+  };
+  const setItem = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (k, v) {
+    if (this === window.localStorage && frozen(k)) return;
+    return setItem.call(this, k, v);
   };
 })();
 '@
@@ -656,6 +732,9 @@ JSON.stringify((() => {
 "@ | ConvertFrom-Json
     Check "shell" "kit buttons without a reset" ($raw.btn -eq "30x30" -and $raw.pill -eq 30) "window button $($raw.btn), pill height $($raw.pill)"
     Check "shell" "kit layout pieces without a reset" ($raw.rail -eq "64" -and $raw.item -eq "42x42" -and $raw.corner -eq "28x28" -and $raw.card -eq "200" -and $raw.seg -match "^97x(2[4-9]|3[0-2])$") "rail $($raw.rail) wide, item $($raw.item), corner $($raw.corner), card $($raw.card) wide, segment $($raw.seg)"
+    # A kit card takes the same glass blur as the panels (tokens.css; --kit-card-blur can drop it).
+    $bl = Eval "JSON.stringify((() => { const c = document.createElement('div'); c.className = 'kit-card'; document.body.appendChild(c); const r = { card: getComputedStyle(c).backdropFilter, rail: getComputedStyle(document.querySelector('.rail')).backdropFilter }; c.remove(); return r; })())" | ConvertFrom-Json
+    Check "shell" "kit card blurred like the panels" ($bl.card -match "blur" -and $bl.card -eq $bl.rail) "card $($bl.card), rail $($bl.rail)"
 
     SetWidth 960
     Fit "shell" ".topbar"
@@ -973,6 +1052,510 @@ JSON.stringify((() => {
     Check "layout" "profile storage restored" ($now.panel -eq $script:keptStorage.panel -and $now.sidebarCollapsed -eq $script:keptStorage.sidebarCollapsed) "panel=$($now.panel) sidebarCollapsed=$($now.sidebarCollapsed) (before: panel=$($script:keptStorage.panel) sidebarCollapsed=$($script:keptStorage.sidebarCollapsed))"
   }
 
+  # ---------------------------------------------------------------- fake playing ----
+  # A playing state that never plays: the page hears the player events Rust would send (connect,
+  # now-playing, player-event, audio-meter) from the recorder instead of from Rust, and every
+  # command that would play, pause, seek, like or reach Discord is recorded and held back. All the
+  # data is invented (test names, generated covers, test lines for the lyrics). No audio, no
+  # Spotify command sent.
+  #
+  # For any section:
+  #   Reload (FakePlayingCfg) ".playerbar"    the page, with the fake wired in (lang, mode, storage)
+  #   FakePlaying @{ ... }                    sets what plays (see __qtFake.play below); returns
+  #                                           how many listeners heard it (2 when wired)
+  #   FakeMeter $true / $false                30 meter frames a second (the Live bar's sound)
+  #   FakePlayRow 3                           row 3 of the page's song list plays (its equaliser)
+  # FakePlaying takes: kind (track or episode), playing, remote (another device plays), pos (ms),
+  # shuffle, repeat, volume (0..1), context and index (a row of a list as the one playing: give a
+  # playlist's or album's URI and the row's index), uri (a real row's track URI, with context).
+
+  $PLAY_CMDS = @("spotify_play_context", "spotify_play_tracks", "spotify_pause", "spotify_resume", "spotify_next", "spotify_previous",
+    "spotify_seek", "spotify_set_volume", "spotify_set_shuffle", "spotify_set_repeat", "spotify_transfer", "spotify_add_to_queue",
+    "spotify_skip_to", "spotify_edit_queue", "spotify_song_radio", "spotify_rootlist_change", "spotify_create_playlist",
+    "spotify_edit_playlist", "spotify_logout", "discord_presence", "jam_start", "jam_stop", "mini_player_toggle")
+  $FAKE_TRACK = "spotify:track:0qtfake0000000000track1"
+  $FAKE_EPISODE = "spotify:episode:0qtfake00000000episode"
+
+  # A small PNG of a two-colour diagonal gradient, as a data URL (the cover the player reads).
+  function FakeCover([string]$from, [string]$to) {
+    $bmp = New-Object Drawing.Bitmap 96, 96
+    $g = [Drawing.Graphics]::FromImage($bmp)
+    $rect = New-Object Drawing.Rectangle 0, 0, 96, 96
+    $brush = New-Object Drawing.Drawing2D.LinearGradientBrush $rect, ([Drawing.ColorTranslator]::FromHtml($from)), ([Drawing.ColorTranslator]::FromHtml($to)), 45.0
+    $g.FillRectangle($brush, $rect)
+    $ms = New-Object IO.MemoryStream
+    $bmp.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
+    $brush.Dispose(); $g.Dispose(); $bmp.Dispose()
+    "data:image/png;base64," + [Convert]::ToBase64String($ms.ToArray())
+  }
+
+  # The recorder's cfg for a page with the fake player: nothing plays at load (the snapshot is
+  # empty), the progress bar in $mode, the test track liked, the listening history and the
+  # waveform cache left as they were. $storage adds getItem answers (playerLyrics, panel...).
+  function FakePlayingCfg([string]$lang = "pt", [string]$mode = "simple", $storage = @{}, [string[]]$extraBlock = @()) {
+    $st = @{ lang = $lang }; foreach ($k in $storage.Keys) { $st[$k] = $storage[$k] }
+    $lines = @(0..90 | % { @{ start_ms = $_ * 4000; words = "Linha de teste $($_ + 1)" } })
+    $wave = @(0..119 | % { [Math]::Round(0.05 + 0.25 * (1 + [Math]::Sin($_ / 6.0)) / 2 + 0.1 * (($_ * 7) % 5) / 5, 3) })
+    @{
+      block = @($BLOCK_DRAG + $WINDOW_CMDS + $PLAY_CMDS + $extraBlock)
+      fake = @{
+        spotify_player_state = @{ connect = @{ local_device_id = "qt-local"; active_device_id = $null; devices = @(); playback = $null }; now_playing = $null }
+        spotify_lyrics = @{ synced = $true; lines = $lines; provider = "teste"; background = $null; text = $null; highlight = $null }
+        spotify_waveform = $wave
+      }
+      events = @("connect", "now-playing", "player-event", "audio-meter", "settings-changed")
+      patch = @{ settings_get = @{ settings = @{ progress_mode = $mode } } }
+      saved = @{ $FAKE_TRACK = $true }
+      freeze = @("listening", "recentlyPlayed", "wave:", "waveIndex", "sidebarCollapsed", "panel", "libraryOpen", "libraryPinsOpen")
+      storage = $st
+    }
+  }
+
+  # The page side: __qtFake.play(o) builds the two events Rust sends for a state and emits them.
+  $script:fakeJs = @'
+(() => {
+  if (window.__qtFake) return true;
+  const LOCAL = { id: "qt-local", name: "Quackify Dev", kind: "computer", volume: 0.62, is_active: true, is_local: true };
+  const PHONE = { id: "qt-phone", name: "Celular de teste", kind: "smartphone", volume: 0.4, is_active: false, is_local: false };
+  const items = {
+    track: {
+      uri: "__TRACK__", name: "Faixa de teste 1 com um nome bem comprido para cortar",
+      artists: [{ uri: "spotify:artist:0qtfake000000000artist1", name: "Artista de teste" }, { uri: "spotify:artist:0qtfake000000000artist2", name: "Outro artista de teste" }],
+      album: { uri: "spotify:album:0qtfake00000000000album1", name: "Album de teste" }, image: "__COVER1__", duration_ms: 243000,
+    },
+    episode: {
+      uri: "__EPISODE__", name: "Episodio de teste 12",
+      artists: [{ uri: "spotify:show:0qtfake0000000000000show1", name: "Podcast de teste" }],
+      album: { uri: "spotify:show:0qtfake0000000000000show1", name: "Podcast de teste" }, image: "__COVER2__", duration_ms: 3540000,
+    },
+  };
+  let meter = 0;
+  window.__qtFake = {
+    items,
+    play(o = {}) {
+      const kind = o.kind || "track";
+      const t = { ...items[kind], ...(o.uri ? { uri: o.uri } : {}) };
+      const local = { ...LOCAL, volume: o.volume ?? LOCAL.volume, is_active: !o.remote };
+      const phone = { ...PHONE, is_active: !!o.remote };
+      const view = {
+        local_device_id: LOCAL.id, active_device_id: o.remote ? PHONE.id : LOCAL.id, devices: [local, phone],
+        playback: {
+          track_uri: t.uri, context_uri: o.context || (kind === "episode" ? t.album.uri : "spotify:playlist:0qtfake000000000playlist"),
+          index: o.index ?? 3, is_playing: o.playing !== false, position_ms: o.pos ?? 98000, duration_ms: t.duration_ms,
+          shuffle: !!o.shuffle, repeat: o.repeat || "off", next_tracks: [], prev_tracks: [],
+        },
+      };
+      return __qtEmit("now-playing", t) + __qtEmit("connect", view);
+    },
+    // The song of a TrackList row, its list's context and its place, read from React's props.
+    row(el) {
+      const key = el && Object.keys(el).find((k) => k.startsWith("__reactFiber"));
+      let f = key && el[key], out = {};
+      for (; f; f = f.return) {
+        const p = f.memoizedProps || {};
+        if (!out.uri && p.track && p.track.uri) { out.uri = p.track.uri; out.index = p.index; }
+        if (out.uri && "contextUri" in p) { out.context = p.contextUri; if (p.positions) out.index = p.positions[out.index] ?? out.index; break; }
+      }
+      return out;
+    },
+    meter(on) {
+      clearInterval(meter);
+      if (!on) return 0;
+      let n = 0;
+      meter = setInterval(() => {
+        n++;
+        const bands = Array.from({ length: 32 }, (_, i) => Math.max(0, 0.75 - i / 48 + 0.2 * Math.sin(n / 3 + i / 2)));
+        __qtEmit("audio-meter", { peak: 0.8, rms: 0.3 + 0.1 * Math.sin(n / 4), bands });
+      }, 33);
+      return __qtListen["audio-meter"] ? __qtListen["audio-meter"].length : 0;
+    },
+  };
+  return true;
+})()
+'@
+  $script:fakeCovers = $null
+
+  # Sets what the page shows as playing; the return is how many listeners heard it.
+  function FakePlaying($o = @{}) {
+    if (-not $script:fakeCovers) { $script:fakeCovers = @((FakeCover "#ff7a3d" "#5b3fd1"), (FakeCover "#1fb6a6" "#203a8f")) }
+    $js = $script:fakeJs.Replace("__TRACK__", $FAKE_TRACK).Replace("__EPISODE__", $FAKE_EPISODE).Replace("__COVER1__", $script:fakeCovers[0]).Replace("__COVER2__", $script:fakeCovers[1])
+    Eval $js | Out-Null
+    $n = Eval "__qtFake.play($($o | ConvertTo-Json -Compress -Depth 5))"
+    Start-Sleep -Milliseconds 900
+    $n
+  }
+
+  # The player as drawn now: its rect, what of it leaves the panel or overlaps, what is yellow.
+  $script:playerGeo = @'
+(() => {
+  const bar = document.querySelector('.playerbar');
+  const P = bar.getBoundingClientRect();
+  const shown = (e) => { const b = e.getBoundingClientRect(); const s = getComputedStyle(e); return b.width > 0 && b.height > 0 && s.display !== 'none' && s.visibility !== 'hidden' && +s.opacity > 0; };
+  const name = (e) => (typeof e.className === 'string' && e.className.trim() ? e.className.trim().split(/\s+/).slice(0, 2).join('.') : e.tagName.toLowerCase()) + (e.getAttribute('aria-label') ? '[' + e.getAttribute('aria-label') + ']' : '');
+  const controls = [...bar.querySelectorAll('button, a, .time, .slider, .volume-pct, .pb-lyric, .pb-title, .pb-artists, .progress')].filter((e) => shown(e) && !e.closest('.remote-pill, .lyrics-pop, .pb-drop'));
+  const out = controls.filter((e) => { const b = e.getBoundingClientRect(); return b.left < P.left - 0.5 || b.right > P.right + 0.5 || b.top < P.top - 0.5 || b.bottom > P.bottom + 0.5; }).map((e) => { const b = e.getBoundingClientRect(); return name(e) + ' ' + Math.round(b.left) + '-' + Math.round(b.right) + ' x ' + b.top.toFixed(1) + '-' + b.bottom.toFixed(1) + ' (panel ' + P.top.toFixed(1) + '-' + P.bottom.toFixed(1) + ')'; });
+  // Buttons and boxes that overlap one another (not a parent and its child).
+  const boxes = controls.filter((e) => e.matches('button, .time, .slider, .volume-pct, .pb-text'));
+  const hits = [];
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    if (a.contains(b) || b.contains(a)) continue;
+    const x = a.getBoundingClientRect(), y = b.getBoundingClientRect();
+    if (x.right > y.left + 0.5 && x.left < y.right - 0.5 && x.bottom > y.top + 0.5 && x.top < y.bottom - 0.5) hits.push(name(a) + '/' + name(b));
+  }
+  const cols = ['.pb-left', '.pb-center', '.pb-right'].map((s) => bar.querySelector(s).getBoundingClientRect());
+  const colHits = cols[0].right > cols[1].left + 0.5 || cols[1].right > cols[2].left + 0.5;
+  // Clipped text: the title and the artists may end in an ellipsis, nothing else may be cut.
+  const clipped = [...bar.querySelectorAll('.time, .volume-pct input, .pb-chip')].filter((e) => shown(e) && e.scrollWidth > e.clientWidth + 1).map(name);
+  const rgb = (s) => (s.match(/[\d.]+/g) || []).slice(0, 3).map(Number).join(',');
+  const root = getComputedStyle(document.documentElement);
+  const probe = document.createElement('i'); probe.style.color = root.getPropertyValue('--accent').trim(); document.body.appendChild(probe);
+  const accent = rgb(getComputedStyle(probe).color); probe.remove();
+  const yellow = [...bar.querySelectorAll('*')].concat([bar]).filter((e) => {
+    if (!shown(e) || e.closest('.remote-pill')) return false;
+    const s = getComputedStyle(e);
+    const paints = [s.backgroundColor, s.borderTopColor, s.fill, s.stroke];
+    if (e.childNodes.length && [...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) paints.push(s.color);
+    if (e.tagName === 'svg' || e.closest('svg')) paints.push(s.color);
+    return paints.some((p) => p && p !== 'none' && !/rgba\([^)]*,\s*0\)$/.test(p) && rgb(p) === accent);
+  }).map((e) => name(e.closest('button') || e));
+  const kit = document.querySelector('.rail');
+  const bs = getComputedStyle(bar), ks = getComputedStyle(kit);
+  const t = (s) => (bar.querySelector(s) || {}).innerText || null;
+  return {
+    w: innerWidth, h: Math.round(P.height), l: Math.round(P.left), r: Math.round(P.right), cls: bar.className.replace(/\s+/g, ' ').trim(),
+    out, hits, colHits, clipped, yellow: [...new Set(yellow)], accent,
+    radius: bs.borderTopLeftRadius, shadow: bs.boxShadow, kitShadow: ks.boxShadow,
+    before: getComputedStyle(bar, '::before').filter, beforeBg: getComputedStyle(bar, '::before').backgroundImage.slice(0, 60),
+    aura: root.getPropertyValue('--aura').trim(), aura2: root.getPropertyValue('--aura-2').trim(),
+    title: t('.pb-title'), artists: t('.pb-artists'), lyric: t('.pb-lyric'), times: [...bar.querySelectorAll('.time')].filter(shown).map((e) => e.innerText),
+    pct: (bar.querySelector('.volume-pct input') || {}).value, vol: !!bar.querySelector('.slider.volume') && shown(bar.querySelector('.slider.volume')),
+    like: (bar.querySelector('.pb-like') || {}).className || null,
+    buttons: [...bar.querySelectorAll('button')].filter(shown).map((e) => e.getAttribute('aria-label') || e.title || e.className),
+    progress: (bar.querySelector('.progress') || {}).className || null, canvas: !!bar.querySelector('.progress-canvas'),
+    pill: (() => { const e = document.querySelector('.remote-pill'); if (!e) return null; const b = e.getBoundingClientRect(); return { b: Math.round(b.bottom), t: Math.round(b.top), l: Math.round(b.left), r: Math.round(b.right), text: e.innerText.replace(/\s+/g, ' ') }; })(),
+    top: Math.round(P.top),
+  };
+})()
+'@
+
+  function PlayerGeo { Eval "JSON.stringify($script:playerGeo)" | ConvertFrom-Json }
+
+  # One state's checks. $e: playing, paused, remote, episode, lyric (the sung line shown), mode.
+  function PlayerState([string]$tag, $e) {
+    $g = PlayerGeo
+    $wide = $g.w -ge 1100
+    Check "player" "$tag shows the item" ($g.title -eq $e.title -and $g.artists -match "teste") "'$($g.title)' by '$($g.artists)', classes: $($g.cls)"
+    Check "player" "$tag height" ($g.h -eq $(if ($wide) { 80 } else { 72 })) "$($g.h)px at $($g.w) wide"
+    Check "player" "$tag inside the panel" ($g.out.Count -eq 0) "outside: $($g.out -join ', ')"
+    Check "player" "$tag no overlap" ($g.hits.Count -eq 0 -and -not $g.colHits) "overlaps: $($g.hits -join ', '), columns overlap: $($g.colHits)"
+    Check "player" "$tag nothing cut" ($g.clipped.Count -eq 0) "cut: $($g.clipped -join ', ')"
+    Check "player" "$tag radius 22 (kit panel 20), kit shadow" ($g.radius -eq "22px" -and $g.shadow -eq $g.kitShadow) "radius $($g.radius), shadow '$($g.shadow)' (rail '$($g.kitShadow)')"
+    $heart = @($g.yellow | ? { $_ -match "^like-btn" })
+    $other = @($g.yellow | ? { $_ -notmatch "^like-btn" })
+    $wantHeart = $e.kind -ne "episode"
+    Check "player" "$tag only the heart yellow" ($other.Count -eq 0 -and [bool]$heart.Count -eq $wantHeart) "yellow ($($g.accent)): $(($g.yellow -join ', '))"
+    $grey = $g.before -match "saturate\(0\)"
+    Check "player" "$tag colour from the cover" ($g.beforeBg -match "gradient" -and $g.aura -notmatch "^hsl\(258 45% 26%\)$" -and $grey -eq [bool]($e.paused -or $e.remote)) "aura $($g.aura) / $($g.aura2), filter $($g.before)"
+    $times = @($g.times)
+    Check "player" "$tag times" ($(if ($wide) { $times.Count -eq 2 -and $times[1] -eq $e.length } else { $times.Count -eq 0 })) "times: $($times -join ' / ')"
+    Check "player" "$tag progress mode" ($g.progress -match "progress-$($e.mode)" -and $g.canvas -eq ($e.mode -ne "simple")) "$($g.progress), canvas $($g.canvas)"
+    Check "player" "$tag volume" ($g.pct -eq $e.pct -and $g.vol -eq $wide) "percent $($g.pct), bar shown $($g.vol)"
+    if ($null -ne $e.lyric) { Check "player" "$tag lyrics line" ([bool]$g.lyric -eq $e.lyric -and (-not $e.lyric -or $g.lyric -match "Linha de teste")) "line: '$($g.lyric)'" }
+    if ($e.remote) { Check "player" "$tag pill above the player" ($g.pill -and $g.pill.b -le $g.top -and $g.pill.l -ge $g.l -and $g.pill.r -le $g.r) "$(if ($g.pill) { "pill $($g.pill.l)-$($g.pill.r) x $($g.pill.t)-$($g.pill.b), player top $($g.top): '$($g.pill.text)'" } else { 'no pill' })" }
+    else { Check "player" "$tag no device pill" (-not $g.pill) "$($g.pill.text)" }
+  }
+
+  # Clicks $el (JS that finds an element) and returns the commands it sent, with their bodies.
+  function Rec([string]$el) {
+    $act = "el.click();"
+    Eval @"
+(async () => {
+  const el = $el;
+  if (!el) return 'missing';
+  const n = __qtCalls.length;
+  try { $act } catch (err) { return 'threw ' + err.message; }
+  await new Promise((r) => setTimeout(r, 400));
+  return __qtCalls.slice(n).map((c, i) => c + ' ' + __qtBodies[n + i]).filter((c) => !/^plugin:|^settings_get|^spotify_query \{"op":"(?!add|remove)/.test(c)).join(' | ') || 'nothing';
+})()
+"@
+  }
+
+  # A press and release at the centre of $el through DevTools input (Input.dispatchMouseEvent): it
+  # reaches only the page, never the real cursor, and gives the page real pointer events (a
+  # synthetic PointerEvent cannot take pointer capture, which the sliders need).
+  function RecPress([string]$el) {
+    $c = Eval "JSON.stringify((() => { const e = $el; if (!e) return null; const b = e.getBoundingClientRect(); window.__qtN = __qtCalls.length; return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })())" | ConvertFrom-Json
+    if (-not $c) { return "missing" }
+    foreach ($t in "mousePressed", "mouseReleased") { Send "Input.dispatchMouseEvent" @{ type = $t; x = $c.x; y = $c.y; button = "left"; buttons = $(if ($t -eq "mousePressed") { 1 } else { 0 }); clickCount = 1 } | Out-Null }
+    Start-Sleep -Milliseconds 400
+    Eval "__qtCalls.slice(__qtN).map((c, i) => c + ' ' + __qtBodies[__qtN + i]).filter((c) => !/^plugin:|^settings_get/.test(c)).join(' | ') || 'nothing'"
+  }
+
+  function RecCheck([string]$name, [string]$el, [string]$want, [string]$how = "click") {
+    $r = if ($how -eq "press") { RecPress $el } else { Rec $el }
+    Check "player" $name ($r -match $want) $r
+  }
+
+  # The player with something playing (fake, see above), at 1280x800 and 960x620, both themes:
+  # a song in Simple, Wave and Live, paused, on another device, and an episode. Then every
+  # control's command, recorded and held back.
+  function PlayerRun {
+    "--- player (fake playing: nothing plays)"
+    foreach ($size in @(@(1280, 800), @(960, 620))) {
+      $w = $size[0]
+      SetSize $size[0] $size[1]
+      Reload (FakePlayingCfg "pt" "simple" @{ playerLyrics = "both"; panel = $null }) ".playerbar"
+      $heard = FakePlaying @{}
+      Check "player" "$w fake wired" ($heard -eq 2) "listeners that heard it: $heard (calls: $(Eval "__qtCalls.filter((c) => /player_state|event\|listen/.test(c)).length"))"
+      $track = @{ title = (Eval "__qtFake.items.track.name"); length = "4:03"; pct = "62"; mode = "simple"; lyric = $true }
+      $states = [ordered]@{
+        playing = @{ set = @{}; e = $track }
+        wave = @{ mode = "wave"; set = @{}; e = $track + @{} }
+        live = @{ mode = "live"; meter = $true; set = @{}; e = $track + @{} }
+        paused = @{ mode = "simple"; set = @{ playing = $false }; e = $track + @{} }
+        remote = @{ set = @{ remote = $true; volume = 0.4 }; e = $track + @{} }
+        episode = @{ set = @{ kind = "episode"; pos = 1260000 }; e = @{ kind = "episode"; title = "Episodio de teste 12"; length = "59:00"; pct = "62"; mode = "simple"; lyric = $false } }
+      }
+      $states.wave.e.mode = "wave"; $states.live.e.mode = "live"; $states.paused.e.paused = $true
+      $states.remote.e.remote = $true; $states.remote.e.pct = "40"
+      $auras = @{}
+      foreach ($k in $states.Keys) {
+        $s = $states[$k]
+        if ($s.mode) { FakeMode $s.mode }
+        FakeMeter ([bool]$s.meter) | Out-Null
+        FakePlaying $s.set | Out-Null
+        if ($s.meter) {
+          Start-Sleep -Milliseconds 600
+          $sounding = Eval "document.querySelector('.playerbar .progress').classList.contains('sounding')"
+          Check "player" "$w $k bars follow the sound" ([bool]$sounding) "sounding=$sounding"
+        }
+        PlayerState "$w $k" $s.e
+        $auras[$k] = Eval "getComputedStyle(document.documentElement).getPropertyValue('--aura').trim()"
+        foreach ($theme in "dark", "light") { SetTheme $theme; Start-Sleep -Milliseconds 300; PageShot "player-$w-$theme-$k" }
+        SetTheme "dark"
+        FakeMeter $false | Out-Null
+      }
+      Check "player" "$w colour changes with the cover" ($auras.playing -and $auras.episode -and $auras.playing -ne $auras.episode) "song $($auras.playing), episode $($auras.episode)"
+      FakeMode "simple"
+    }
+    PlayerClicks
+    SetSize 1280 800
+  }
+
+  # Every control of the player fires its command (recorded, never sent), at 1280x800.
+  function PlayerClicks {
+    "--- player controls (recorded, held back)"
+    SetSize 1280 800
+    Reload (FakePlayingCfg "pt" "simple" @{ playerLyrics = "both"; panel = $null }) ".playerbar"
+    FakePlaying @{} | Out-Null
+    # Every press below is answered by the recorder; if it does not see invokes, nothing is pressed.
+    if (-not (RecorderLive)) { Check "player" "recorder live" $false "control presses skipped"; return }
+    $b = "document.querySelectorAll('.playerbar .pb-buttons > button')"
+    RecCheck "shuffle" "$b[0]" "spotify_set_shuffle \{`"on`":true\}"
+    RecCheck "previous" "$b[1]" "spotify_previous"
+    RecCheck "pause" "$b[2]" "spotify_pause"
+    FakePlaying @{} | Out-Null
+    RecCheck "next" "$b[3]" "spotify_next"
+    RecCheck "repeat" "$b[4]" "spotify_set_repeat \{`"repeat`":`"all`"\}"
+    RecCheck "seek on the bar" "document.querySelector('.playerbar .pb-progress .slider')" "spotify_seek \{`"positionMs`":12\d{4}\}" "press"
+    RecCheck "volume percent typed" "(() => { const i = document.querySelector('.playerbar .volume-pct input'); i.focus(); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '40'); i.dispatchEvent(new Event('input', { bubbles: true })); return { click: () => i.blur() }; })()" "spotify_set_volume \{`"volume`":0.4\}"
+    RecCheck "mute" "document.querySelector('.playerbar .slider.volume').previousElementSibling" "spotify_set_volume \{`"volume`":0\}"
+    RecCheck "unlike (the test song only)" "document.querySelector('.playerbar .pb-like')" "spotify_query .*removeFromLibrary"
+    $heart = Eval "document.querySelector('.playerbar .pb-like').className"
+    RecCheck "like again" "document.querySelector('.playerbar .pb-like')" "spotify_query .*addToLibrary"
+    Check "player" "heart follows" ($heart -notmatch "\bon\b" -and (Eval "document.querySelector('.playerbar .pb-like').className") -match "\bon\b") "after unlike: $heart"
+    RecCheck "mini player" "document.querySelector('.playerbar .pb-mini')" "mini_player_toggle"
+    # The ones that open something in the page.
+    $opens = [ordered]@{
+      "add to playlist opens its menu" = @("document.querySelector('.playerbar .pb-add')", ".menu")
+      "lyrics opens its popup" = @("document.querySelector('.playerbar .pb-lyrics button')", ".lyrics-pop")
+      "devices opens its list" = @("document.querySelector('.playerbar .devices > button')", ".devices-pop")
+      "jam opens its card" = @("document.querySelector('.playerbar .jam-btn')", ".jam-pop")
+    }
+    foreach ($k in $opens.Keys) {
+      $sel = $opens[$k][1]
+      Eval "$($opens[$k][0]).click()" | Out-Null
+      Start-Sleep -Milliseconds 500
+      $r = Eval "JSON.stringify((() => { const e = document.querySelector('$sel'); if (!e) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), r: Math.round(b.right), t: Math.round(b.top), b: Math.round(b.bottom), w: innerWidth, h: innerHeight, lines: e.innerText.split('\n').length }; })())" | ConvertFrom-Json
+      Check "player" $k ($r -and $r.l -ge 0 -and $r.r -le $r.w -and $r.t -ge 0 -and $r.b -le $r.h) "$(if ($r) { "$($r.l)-$($r.r) x $($r.t)-$($r.b) in $($r.w)x$($r.h)" } else { 'not open' })"
+      if ($k -match "lyrics") { PageShot "player-1280-dark-lyricspop" }
+      Click $script:escKey
+      Eval "document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))" | Out-Null
+      Start-Sleep -Milliseconds 300
+    }
+    $q0 = [bool](Eval "!!document.querySelector('.queue')")
+    Eval "document.querySelector('.playerbar button[aria-label=`"Fila`"]').click()" | Out-Null
+    Start-Sleep -Milliseconds 600
+    $q1 = [bool](Eval "!!document.querySelector('.queue')")
+    Check "player" "queue button toggles" ($q0 -ne $q1) "before $q0, after $q1"
+    Eval "document.querySelector('.playerbar .pb-cover-btn').click()" | Out-Null
+    Start-Sleep -Milliseconds 900
+    $songPage = Eval "document.querySelector('.topbar-crumb').innerText"
+    Eval "document.querySelector('.playerbar .pb-cover-btn').click()" | Out-Null
+    Start-Sleep -Milliseconds 900
+    Check "player" "cover opens the song page" ($songPage -ne (Eval "document.querySelector('.topbar-crumb').innerText")) "on the song page: '$($songPage -replace '\s+', ' ')'"
+    if (-not (RecorderLive)) { Check "player" "recorder live" $false "the other presses skipped"; return }
+    # Another device: Play here moves the music back to this app.
+    FakePlaying @{ remote = $true } | Out-Null
+    RecCheck "play here" "document.querySelector('.remote-pill .remote-here')" "spotify_transfer \{`"deviceId`":`"qt-local`"\}"
+    # An episode: 15 seconds back and forward, and the sleep timer's menu.
+    FakePlaying @{ kind = "episode"; pos = 1260000 } | Out-Null
+    RecCheck "episode back 15 s" "$b[1]" "spotify_seek \{`"positionMs`":124\d{4}\}"
+    FakePlaying @{ kind = "episode"; pos = 1260000 } | Out-Null
+    RecCheck "episode forward 15 s" "$b[3]" "spotify_seek \{`"positionMs`":127\d{4}\}"
+    Eval "document.querySelector('.playerbar .pb-sleep').click()" | Out-Null
+    Start-Sleep -Milliseconds 500
+    Check "player" "sleep chip opens its menu" ([bool](Eval "!!document.querySelector('.menu')"))
+    Click $script:escKey
+    # Nothing that plays or reaches Spotify went out: every such call was held back by the recorder.
+    $sent = Eval "JSON.stringify(__qtCalls.filter((c) => /^spotify_(play_|pause|resume|next|previous|seek|set_|transfer|add_to|skip|edit)|^discord_/.test(c) && !__qtCfg.block.includes(c)))"
+    Check "player" "no playback command sent" ($sent -eq "[]") $sent
+  }
+
+
+  # Makes the song of row $n of the page's list the one playing (its own context and place), as a
+  # page section needs for its playing row; returns what was set.
+  function FakePlayRow([int]$n) {
+    FakePlaying @{} | Out-Null
+    $r = Eval "JSON.stringify(__qtFake.row(document.querySelectorAll('.main .track-row:not(.track-head)')[$n]))" | ConvertFrom-Json
+    if (-not $r.uri) { return $null }
+    FakePlaying @{ uri = $r.uri; context = $r.context; index = $r.index } | Out-Null
+    $r
+  }
+
+  function FakeMeter([bool]$on) { Eval "__qtFake.meter($($on.ToString().ToLower()))" }
+
+  # The progress bar mode, as if Settings changed it (settings_get answers it from the patch).
+  function FakeMode([string]$mode) {
+    Eval "__qtCfg.patch.settings_get.settings.progress_mode = '$mode'; __qtEmit('settings-changed', null)" | Out-Null
+    Start-Sleep -Milliseconds 700
+  }
+
+  # The rail's pinned covers (Your Library collapsed): each pin opens its page and gets the "open"
+  # ring, and only it; a folder pin included (its page is the library's folder view). The same
+  # rule as the panel's pins (Sidebar openInLibrary), compared with the panel's own ring.
+  function RailRingRun {
+    "--- rail pins: the open ring"
+    SetSize 1280 800
+    $cfg = FakePlayingCfg "pt" "simple" @{ sidebarCollapsed = "1"; panel = $null }
+    $cfg.pins = $true
+    Reload $cfg ".rail"
+    WaitFor "document.querySelectorAll('.rail .side-pin').length > 2" 15 | Out-Null
+    "  pins as answered: $(Eval "JSON.stringify(window.__qtPins || null)")"
+    $n = [int](Eval "document.querySelectorAll('.rail .side-pin').length")
+    $folders = 0
+    for ($i = 0; $i -lt $n; $i++) {
+      $r = Eval @"
+(async () => {
+  const pins = () => [...document.querySelectorAll('.rail .side-pin')];
+  pins()[$i].click();
+  await new Promise((r) => setTimeout(r, 1500));
+  const crumb = document.querySelector('.topbar-crumb').innerText.replace(/\s+/g, ' ');
+  const folder = !!document.querySelector('.main .library-folder, .main [data-folder]') || /pasta|folder/i.test(document.querySelector('.main').className + ' ' + crumb);
+  return JSON.stringify({ open: pins().map((p, k) => p.classList.contains('open') ? k : -1).filter((k) => k >= 0), name: pins()[$i].getAttribute('aria-label'), crumb, kind: pins()[$i].querySelector('.cover') ? pins()[$i].querySelector('.cover').className : '' });
+})()
+"@ | ConvertFrom-Json
+      $isFolder = $r.kind -match "folder"
+      if ($isFolder) { $folders++ }
+      Check "layout" "rail pin $i ring$(if ($isFolder) { ' (folder)' })" (@($r.open).Count -eq 1 -and $r.open[0] -eq $i) "'$($r.name)' open rings on: $(@($r.open) -join ',') ($($r.kind)), crumb '$($r.crumb)'"
+      if ($isFolder) {
+        # The panel open on the same page rings the same pin.
+        Click $script:ctrlB
+        $side = Eval "JSON.stringify([...document.querySelectorAll('.sidebar .side-pin, .sidebar .side-pin-big')].map((p) => p.classList.contains('open')))"
+        Click $script:ctrlB
+        "  panel pins open on the folder page: $side"
+        if ($i -eq 0) { "  (this folder is the first pin: the brief asks for one that is not)" }
+      }
+    }
+    Check "layout" "a folder among the rail pins" ($folders -gt 0) "$folders folder pins among $n"
+
+    # What plays: a row in the middle of a pinned playlist's list (FakePlayRow), its equaliser, and
+    # the yellow ring on that pin only.
+    $last = $n - 1
+    Eval "document.querySelectorAll('.rail .side-pin')[$last].click()" | Out-Null
+    WaitFor "document.querySelectorAll('.main .track-row:not(.track-head)').length > 4" 15 | Out-Null
+    $row = FakePlayRow 2
+    $r = Eval @"
+JSON.stringify((() => {
+  const rows = [...document.querySelectorAll('.main .track-row:not(.track-head)')];
+  const cur = rows.map((e, i) => e.classList.contains('current') ? i : -1).filter((i) => i >= 0);
+  const eq = rows[2] && rows[2].querySelector('.eq');
+  const pins = [...document.querySelectorAll('.rail .side-pin')].map((p, i) => p.classList.contains('playing') ? i : -1).filter((i) => i >= 0);
+  const probe = document.createElement('i'); probe.style.color = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(); document.body.appendChild(probe);
+  const accent = getComputedStyle(probe).color; probe.remove();
+  const bar = eq && eq.querySelector('span, i, b');
+  return { cur, eq: !!eq, eqColor: bar ? getComputedStyle(bar).backgroundColor : null, accent, pins };
+})())
+"@ | ConvertFrom-Json
+    Check "layout" "playing row (row 2) and its equaliser" ($row -and @($r.cur).Count -eq 1 -and $r.cur[0] -eq 2 -and $r.eq -and $r.eqColor -eq $r.accent) "set $($row.uri) in $($row.context) at $($row.index); current rows: $(@($r.cur) -join ','), equaliser $($r.eq) $($r.eqColor) (accent $($r.accent))"
+    Check "layout" "playing ring on that pin only" (@($r.pins).Count -eq 1 -and $r.pins[0] -eq $last) "playing pins: $(@($r.pins) -join ',')"
+    foreach ($theme in "dark", "light") { SetTheme $theme; PageShot "rail-1280-$theme-playingrow" }
+    SetTheme "dark"
+  }
+
+  # ---------------------------------------------------------------- blur cost ----
+  # What the app's blur costs on the page's cards over the moving aura: the same page, the same
+  # window, 10 s with every card, list and kit card blurred and 10 s with none, twice each in turn
+  # (A B A B). Frame deltas from requestAnimationFrame, and the CPU time of the WebView2 processes
+  # (the GPU process does the blur). A measurement, not a check: printed and saved in blur.json.
+  # The page is told it has focus (Emulation.setFocusEmulationEnabled), or the aura stands still.
+  function BlurRun {
+    "--- blur cost (cards over the moving aura)"
+    SetSize 1280 800
+    Reload @{ block = @($BLOCK_DRAG + $WINDOW_CMDS); fake = @{}; storage = @{ lang = "pt"; panel = $null } } ".rail"
+    Send "Emulation.setFocusEmulationEnabled" @{ enabled = $true } | Out-Null
+    Eval "window.dispatchEvent(new Event('focus'))" | Out-Null
+    Start-Sleep 1
+    $still = Eval "!!document.querySelector('.aura.still')"
+    "  aura still: $still (false = drifting)"
+    $style = "(() => { let s = document.getElementById('qt-blur'); if (!s) { s = document.createElement('style'); s.id = 'qt-blur'; document.head.appendChild(s); } return s; })()"
+    # cards: every card and list blurred (what pages.css already avoids); blocks: one blur per page
+    # block (each shelf, each list, each kit card), about what the page tasks' .kit-card wrappers
+    # make; none: no blur on any of them.
+    $blurOn = "-webkit-backdrop-filter: blur(24px) saturate(140%) !important; backdrop-filter: blur(24px) saturate(140%) !important;"
+    $blurOff = "-webkit-backdrop-filter: none !important; backdrop-filter: none !important;"
+    $all = ".card, .tracklist, .kit-card, .state-card, .main .shelf"
+    $blocks = ".main .shelf, .main .tracklist, .main .kit-card, .main .state-card"
+    $css = @{ cards = "$all { $blurOff } .card, .tracklist, .kit-card, .state-card { $blurOn }"; blocks = "$all { $blurOff } $blocks { $blurOn }"; none = "$all { $blurOff }" }
+    $pages = [ordered]@{ home = (RailJs $RAIL.home); liked = (RailJs $RAIL.liked) }
+    $rows = @()
+    foreach ($p in $pages.Keys) {
+      Eval $pages[$p] | Out-Null
+      Start-Sleep 4
+      $what = Eval "JSON.stringify({ cards: document.querySelectorAll('.main .card').length, rows: document.querySelectorAll('.main .track-row:not(.track-head)').length, lists: document.querySelectorAll('.main .tracklist').length, kit: document.querySelectorAll('.main .kit-card').length, blocks: document.querySelectorAll('$blocks').length })"
+      "  $p : $what"
+      foreach ($round in 1, 2) {
+        foreach ($mode in "cards", "blocks", "none") {
+          Eval "$style.textContent = '$($css[$mode])'" | Out-Null
+          Start-Sleep -Milliseconds 800
+          $pids = @($script:procId) + @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ? { $_.CommandLine -like "*$profileDir*" } | % { [int]$_.ProcessId })
+          $cpu0 =(Get-Process -Id $pids -ErrorAction SilentlyContinue | % { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
+          $f = Eval @"
+new Promise((done) => {
+  const d = []; let last = performance.now(); const end = last + 10000;
+  const tick = (t) => { d.push(t - last); last = t; if (t < end) requestAnimationFrame(tick); else {
+    d.sort((a, b) => a - b);
+    const q = (p) => d[Math.min(d.length - 1, Math.floor(p * d.length))];
+    const med = q(0.5);
+    done(JSON.stringify({ frames: d.length, mean: +(d.reduce((a, b) => a + b, 0) / d.length).toFixed(2), med: +med.toFixed(2), p95: +q(0.95).toFixed(2), p99: +q(0.99).toFixed(2), long: d.filter((x) => x > med * 1.5).length }));
+  } };
+  requestAnimationFrame(tick);
+})
+"@ | ConvertFrom-Json
+          $cpu1 = (Get-Process -Id $pids -ErrorAction SilentlyContinue | % { $_.TotalProcessorTime.TotalMilliseconds } | Measure-Object -Sum).Sum
+          $cpu = [Math]::Round(($cpu1 - $cpu0) / 10000 * 100, 1)
+          $row = [pscustomobject]@{ page = $p; round = $round; mode = $mode; frames = $f.frames; mean = $f.mean; med = $f.med; p95 = $f.p95; p99 = $f.p99; long = $f.long; cpuPct = $cpu }
+          "  {0,-6} round {1} {2,-6} frames {3,4}  mean {4,6} ms  median {5,6}  p95 {6,6}  p99 {7,6}  long {8,3}  app+webview CPU {9}% of a core" -f $p, $round, $mode, $f.frames, $f.mean, $f.med, $f.p95, $f.p99, $f.long, $cpu
+          $rows += $row
+        }
+      }
+    }
+    Eval "document.getElementById('qt-blur').remove()" | Out-Null
+    Send "Emulation.setFocusEmulationEnabled" @{ enabled = $false } | Out-Null
+    ConvertTo-Json -InputObject $rows -Depth 3 | Set-Content (Join-Path $Out "blur.json") -Encoding UTF8
+  }
+
   # ---------------------------------------------------------------- run ----
 
   if ($CloseToTrayOff) {
@@ -1000,6 +1583,9 @@ JSON.stringify((() => {
     Launch; Connect
     foreach ($name in $Screens) { if ($name -and $SURFACES.Contains($name)) { RunSurface $name } }
     if ($Screens -contains "layout") { LayoutRun }
+    if ($Screens -contains "rail") { RailRingRun }
+    if ($Screens -contains "player") { PlayerRun }
+    if ($Screens -contains "blur") { BlurRun }
     if (-not $SkipExtras) { ShellExtras }
   }
 } finally {

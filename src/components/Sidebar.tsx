@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { libraryCounts, type LibraryCounts } from "../api/spotify";
 import type { Card, LibraryFilter, LibrarySort } from "../api/types";
 import { locale, t } from "../i18n";
-import { useNav } from "../state/nav";
+import { useNav, type Route } from "../state/nav";
 import { usePlayerSelect } from "../state/player";
 import { newPlaylist } from "../state/newPlaylist";
 import { onLibraryChanged } from "../state/saved";
@@ -54,6 +54,22 @@ function useOpened(): [Set<string>, (id: string, open?: boolean) => void] {
   return [opened, toggle];
 }
 
+/**
+ * What of Your Library the page shown is, for its "open" ring: a kind's page (the whole Playlists,
+ * Albums...) or one item (a playlist, album, artist or show, or a folder's page). The panel and the
+ * rail's collapsed library both read it, so the two never disagree.
+ */
+export function openInLibrary(route: Route): { openFilter: Filter | null; openUri: string | null } {
+  const openFilter = route.page === "library" && !route.folder ? route.filter : null;
+  const openUri =
+    route.page === "collection" || route.page === "artist" || route.page === "show"
+      ? route.uri
+      : route.page === "library"
+        ? (route.folder ?? null)
+        : null;
+  return { openFilter, openUri };
+}
+
 /** How many of each kind, read again when the library changes. */
 function useCounts() {
   const [version, setVersion] = useState(0);
@@ -81,14 +97,7 @@ export function Sidebar() {
   const [searching, setSearching] = useState(false);
   const [text, setText] = useState("");
 
-  const route = nav.route;
-  const openFilter = route.page === "library" && !route.folder ? route.filter : null;
-  const openUri =
-    route.page === "collection" || route.page === "artist" || route.page === "show"
-      ? route.uri
-      : route.page === "library"
-        ? (route.folder ?? null)
-        : null;
+  const { openFilter, openUri } = openInLibrary(nav.route);
   const openKind = (filter: Filter) => nav.go({ page: "library", filter });
 
   return (
@@ -193,12 +202,10 @@ export function RailLibrary({ onExpand }: { onExpand: () => void }) {
   const actions = useLibraryActions();
   const root = useLibraryPages({ filter: null, sort: "Recents" });
   const pinned = root.items.filter((c) => c.pinned).slice(0, 4);
-  const route = nav.route;
-  const openFilter = route.page === "library" && !route.folder ? route.filter : null;
-  const openUri = route.page === "collection" || route.page === "artist" || route.page === "show" ? route.uri : null;
+  const { openFilter, openUri } = openInLibrary(nav.route);
 
   return (
-    <div className="rail-library sidebar-collapsed">
+    <div className="rail-library">
       <button className="kit-rail-item rail-expand" aria-label={t("Expand Your Library")} title={t("Expand Your Library (Ctrl B)")} onClick={onExpand}>
         <LibraryIcon size={20} />
       </button>

@@ -7,7 +7,9 @@
    The app sets, where it sets its own colours for a light theme: --kit-shadow-color (the panels'
    shadow; the default is for a dark theme). Optional, read with a fallback where they are used
    (so an app's value wins whatever the order of the stylesheets): --kit-panel-bg (a panel's and a
-   card's background, default --surface-2) and --kit-blur (their backdrop-filter, default none).
+   card's background, default --surface-2), --kit-blur (their backdrop-filter, default none) and
+   --kit-card-blur (a card's own, default --kit-blur: an app with many cards over a moving
+   background can drop it there and keep it on the few panels).
 
    THE PIECES (layout spec "Layout novo", 04/12/26):
 
@@ -76,6 +78,8 @@
 
 .kit-card {
   position: relative;
+  -webkit-backdrop-filter: var(--kit-card-blur, var(--kit-blur, none));
+  backdrop-filter: var(--kit-card-blur, var(--kit-blur, none));
   padding: 16px;
   border-radius: var(--kit-r-card);
   color: var(--text);

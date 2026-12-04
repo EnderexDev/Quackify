@@ -53,8 +53,11 @@
   --popup: var(--glass-strong);
   --radius: var(--r-md);
 
-  /* The kit's floating panels and cards (kit.css): this app's glass. One line to drop the blur
-     if the cards over the moving aura ever cost frames. */
+  /* The kit's floating panels and cards (kit.css): this app's glass, blur included. Measured
+     04/12/26 on the Dev build (aura drifting, 10 s windows, A B A B): blur on Home's 13 page
+     blocks left frame times as they were (median 5.9 ms with and without) and took 67 and 70% of
+     a core (app and WebView2) against 53 and 61% without; on all 107 cards, 95 and 88%. It costs
+     CPU, not frames: set --kit-card-blur: none here to drop it on the cards only. */
   --kit-panel-bg: var(--glass);
   --kit-blur: var(--blur);
 }
