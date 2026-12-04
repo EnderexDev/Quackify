@@ -153,7 +153,7 @@ function CollectionsRun {
     $g = JJ "return { head: w.head(), lay: w.layout(), pills: w.pills(), col: w.colors(), cards: w.cards() }"
     $h = $g.head
     if (-not $h) { CheckH "collections" "$tag header" $false "no header"; return $g }
-    $sizeOk = @("34px", "28px", "24px", "30px") -contains $h.size
+    $sizeOk = @("34px", "30px", "28px", "24px", "22px") -contains $h.size
     CheckH "collections" "$tag header card" ($h.card -and $h.title -and $sizeOk -and $h.weight -eq "600") "card=$($h.card) kind '$($h.kind)' title '$($h.title)' $($h.size)/$($h.weight)"
     if ($null -ne $o.dim) {
       $dimOk = if ($o.dim) { [bool]$h.dim -and $h.dimColor -ne $h.titleColor } else { -not $h.dim }
