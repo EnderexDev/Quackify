@@ -1,18 +1,52 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
-import { useNav } from "../state/nav";
+import { useNav, type Route } from "../state/nav";
 import { toggleCinema, toggleMini } from "../state/windows";
 import { AppLogo, BackIcon, ExpandIcon, ForwardIcon, KeyboardIcon, MiniPlayerIcon, SearchIcon, SettingsIcon } from "./icons";
-import { Segmented } from "./Segmented";
 import { WindowControls } from "./WindowControls";
 
-// Labels read at render, so they follow the language.
-const tabs = () => [
-  { id: "home" as const, label: t("Home") },
-  { id: "explore" as const, label: t("Explore") },
-];
+/** The name of the page open, for the path in the title bar: what the route already says, with
+ * no request of its own (a page's own title is on the page). */
+function pageName(route: Route): string {
+  switch (route.page) {
+    case "home":
+      return t("Home");
+    case "explore":
+    case "browse":
+      return t("Explore");
+    case "search":
+      return t("Search");
+    case "collection":
+      // Liked Songs is spotify:collection:tracks, or the user:…:collection form.
+      return route.uri.includes(":collection")
+        ? t("Liked Songs")
+        : route.uri.startsWith("spotify:album:")
+          ? t("Album")
+          : t("Playlist");
+    case "artist":
+      return t("Artist");
+    case "song":
+      return t("Song");
+    case "settings":
+      return t("Settings");
+    case "user":
+      return t("Profile");
+    case "show":
+      return t("Podcast");
+    case "episode":
+      return t("Episode");
+    case "cards":
+      return route.title ?? t("Show all");
+    case "library":
+      return route.title ?? t("Your Library");
+  }
+}
 
-/** The logo, back and forward, the Home and Explore tabs, the magnifier that opens the palette, and the avatar menu. */
+/**
+ * The window's title bar: the logo, back and forward and the path of the page open on the left,
+ * the search pill in the middle (it opens the palette), the avatar menu and the window buttons on
+ * the right.
+ */
 export function TopBar({
   name,
   image,
@@ -27,58 +61,60 @@ export function TopBar({
   onShortcuts: () => void;
 }) {
   const nav = useNav();
-  const page = nav.route.page;
   const [menu, setMenu] = useState(false);
 
   return (
-    // The window's title bar too: its empty parts drag the window (a double click maximises), and
-    // the window buttons close the row. A bare data-tauri-drag-region drags only from the element
-    // itself, so the avatar menu (inside .topbar-end) never starts a drag; "deep" drags from
-    // anything inside that is not a button (the logo and the name).
+    // The window's title bar too: its empty parts drag the window (a double click maximises).
+    // A bare data-tauri-drag-region drags only from the element itself, so the avatar menu
+    // (inside .topbar-end) never starts a drag; "deep" drags from anything inside that is not a
+    // button (the logo, the path). Every box between the window buttons and the header carries
+    // the attribute, so the drag area WindowLayer lays over an overlay is the whole bar.
     <header className="topbar" data-tauri-drag-region>
-      <div className="brand" data-tauri-drag-region="deep">
-        <AppLogo size={30} />
-        <span className="brand-name">Quackify</span>
+      <div className="topbar-start" data-tauri-drag-region>
+        <div className="brand" data-tauri-drag-region="deep">
+          <AppLogo size={28} />
+        </div>
+        <div className="nav-arrows">
+          <button className="round-btn" disabled={!nav.canBack} onClick={nav.back} aria-label={t("Back")} title={t("Back")}>
+            <BackIcon size={16} />
+          </button>
+          <button className="round-btn" disabled={!nav.canForward} onClick={nav.forward} aria-label={t("Forward")} title={t("Forward")}>
+            <ForwardIcon size={16} />
+          </button>
+        </div>
+        <div className="topbar-crumb" data-tauri-drag-region="deep">
+          <span className="brand-name">Quackify</span>
+          <span className="topbar-crumb-sep" aria-hidden>
+            /
+          </span>
+          <b>{pageName(nav.route)}</b>
+        </div>
       </div>
-      <div className="nav-arrows">
-        <button className="round-btn" disabled={!nav.canBack} onClick={nav.back} aria-label={t("Back")} title={t("Back")}>
-          <BackIcon size={18} />
-        </button>
-        <button className="round-btn" disabled={!nav.canForward} onClick={nav.forward} aria-label={t("Forward")} title={t("Forward")}>
-          <ForwardIcon size={18} />
-        </button>
-      </div>
-      <Segmented
-        className="topbar-tabs"
-        label={t("Pages")}
-        options={tabs()}
-        value={page === "home" || page === "explore" ? page : null}
-        onChange={(id) => nav.go({ page: id })}
-      />
-      <button className="round-btn topbar-search" onClick={onSearch} aria-label={t("Search")} title={t("Search (Ctrl K)")}>
-        <SearchIcon size={18} />
+      <button className="topbar-search" onClick={onSearch} aria-label={t("Search")} title={t("Search (Ctrl K)")}>
+        <SearchIcon size={15} />
+        <span className="topbar-search-text">{t("What do you want to listen to?")}</span>
+        <kbd className="topbar-hint">Ctrl K</kbd>
       </button>
-      <div className="topbar-end" data-tauri-drag-region>
-        <button className="topbar-hint" onClick={onSearch} tabIndex={-1}>
-          Ctrl K
-        </button>
-        <button className={`avatar-btn ${menu ? "on" : ""}`} onClick={() => setMenu((m) => !m)} aria-label={t("Account")} aria-haspopup="menu" title={name}>
-          <Avatar name={name} image={image} />
-        </button>
-        {menu && (
-          <AvatarMenu
-            name={name}
-            image={image}
-            onClose={() => setMenu(false)}
-            onProfile={() => nav.go({ page: "user", uri: "me" })}
-            onSettings={() => nav.go({ page: "settings" })}
-            onShortcuts={onShortcuts}
-            onLogout={onLogout}
-          />
-        )}
+      <div className="topbar-right" data-tauri-drag-region>
+        <div className="topbar-end" data-tauri-drag-region>
+          <button className={`avatar-btn ${menu ? "on" : ""}`} onClick={() => setMenu((m) => !m)} aria-label={t("Account")} aria-haspopup="menu" title={name}>
+            <Avatar name={name} image={image} />
+          </button>
+          {menu && (
+            <AvatarMenu
+              name={name}
+              image={image}
+              onClose={() => setMenu(false)}
+              onProfile={() => nav.go({ page: "user", uri: "me" })}
+              onSettings={() => nav.go({ page: "settings" })}
+              onShortcuts={onShortcuts}
+              onLogout={onLogout}
+            />
+          )}
+        </div>
+        {/* Outside .topbar-end, so the avatar menu still lines up under the avatar. */}
+        <WindowControls />
       </div>
-      {/* Outside .topbar-end, so the avatar menu still lines up under the avatar. */}
-      <WindowControls />
     </header>
   );
 }

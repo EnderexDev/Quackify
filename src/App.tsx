@@ -13,6 +13,7 @@ import { PlayerBar } from "./components/PlayerBar";
 import { OPEN_PALETTE_EVENT, Palette, type PaletteCommand } from "./components/Palette";
 import { QueuePanel } from "./components/Queue";
 import { NewPlaylistHost } from "./components/NewPlaylist";
+import { Rail } from "./components/Rail";
 import { Sidebar } from "./components/Sidebar";
 import { newPlaylist } from "./state/newPlaylist";
 import { ShortcutsDialog, useShortcuts } from "./components/Shortcuts";
@@ -218,7 +219,7 @@ function useOnline(): boolean {
 }
 
 // Below 1200px wide the right-hand panel opens over the page; below 1100px Your Library
-// collapses to icons and the player turns compact (the CSS has the same widths).
+// collapses into the rail and the player turns compact (the CSS has the same widths).
 const NARROW = "(max-width: 1199px)";
 const COMPACT = "(max-width: 1099px)";
 const SIDEBAR_KEY = "sidebarCollapsed";
@@ -334,8 +335,10 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
         className={`shell ${panel && !narrow ? "with-queue" : ""} ${collapsed ? "side-collapsed" : ""} ${compact ? "compact" : ""} ${cinema ? "under-cinema" : ""}`}
       >
         <TopBar name={name} image={image} onLogout={onLogout} onSearch={openPalette} onShortcuts={shortcuts.openList} />
-        <Sidebar collapsed={collapsed} onExpand={toggleSidebar} />
-        <main ref={setMain} className="main panel" key={route.page === "search" ? "search" : key}>
+        <Rail collapsed={collapsed} onSearch={openPalette} onExpand={toggleSidebar} />
+        {!collapsed && <Sidebar />}
+        {/* No panel of its own: the page sits on the aura, each of its blocks a floating card. */}
+        <main ref={setMain} className="main" key={route.page === "search" ? "search" : key}>
           {route.page === "home" && <Home name={name} />}
           {route.page === "explore" && <ExploreView />}
           {route.page === "search" && <Search term={route.term} tab={route.tab} />}

@@ -1,33 +1,35 @@
-/* Top bar: the logo, back and forward, the Home and Explore tabs, the magnifier and the avatar menu */
+/* Title bar: the logo, back and forward and the path of the page on the left, the search pill
+   in the middle of the window, the avatar menu and the window buttons on the right. */
 
 .topbar {
   grid-area: top;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 0 4px;
+  min-width: 0;
+}
+
+.topbar-start {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 4px;
   min-width: 0;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 750;
-  font-size: 17px;
-  letter-spacing: -0.3px;
-  /* The arrows line up with the page, past Your Library. */
-  width: calc(var(--brand-w, 268px) - 2px);
   flex: none;
-}
-
-.side-collapsed .brand {
-  --brand-w: 72px;
+  /* The arrows line up with the rail's middle. */
+  margin-right: 4px;
 }
 
 .nav-arrows {
   display: flex;
-  gap: 8px;
+  gap: 6px;
+  flex: none;
 }
 
 .round-btn {
@@ -53,33 +55,89 @@
   color: var(--text);
 }
 
+.nav-arrows .round-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--kit-r-btn);
+}
+
+/* "Quackify / Home": the page open bright, the rest dimmed. */
+.topbar-crumb {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin-left: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.topbar-crumb b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* The search, a pill in the middle of the window: a click opens the palette. */
 .topbar-search {
-  width: 38px;
-  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: clamp(240px, 30vw, 400px);
+  height: 30px;
+  padding: 0 6px 0 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12.5px;
+  transition:
+    color var(--t-fast),
+    background var(--t-fast);
+}
+
+.topbar-search:hover {
+  color: var(--text);
+  background: var(--surface-3);
+}
+
+.topbar-search svg {
+  flex: none;
+}
+
+.topbar-search-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar-search .topbar-hint {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: none;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  min-width: 0;
 }
 
 .topbar-end {
   position: relative;
-  margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 14px;
-}
-
-/* On glass, as the only grey text that sits straight on the aura. */
-.topbar-hint {
-  padding: 3px 8px;
-  border-radius: var(--r-sm);
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.topbar-hint:hover {
-  color: var(--text);
 }
 
 .avatar-btn {
@@ -93,8 +151,8 @@
 }
 
 .avatar-btn .avatar {
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
 }
 
 .avatar {
@@ -110,58 +168,36 @@
   flex: none;
 }
 
-/* Below 1100px the name and the Ctrl K hint go. */
+/* Below 1100px the path keeps only the page's name, and the pill gets narrower. */
 @media (max-width: 1099px) {
-  .brand {
-    width: auto;
-    margin-right: 8px;
+  .topbar-crumb .brand-name,
+  .topbar-crumb-sep {
+    display: none;
   }
 
-  .brand-name,
-  .topbar-hint {
-    display: none;
+  .topbar-search {
+    width: clamp(200px, 28vw, 300px);
   }
 }
 
-/* ---- Segmented: a row of choices with a glass pill that slides to the one picked ---- */
+/* ---- Segmented: the kit's pill segmented control (.kit-seg) with a pill that slides to the
+   one picked (Segmented.tsx); pages size it to their place ---- */
 
 .segmented {
-  position: relative;
   display: inline-flex;
-  padding: 4px;
-  border-radius: var(--r-pill);
-  background: var(--glass);
-  border: 1px solid var(--line);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
   flex: none;
 }
 
 .seg-pill {
-  position: absolute;
-  top: 4px;
-  bottom: 4px;
-  left: 0;
-  border-radius: var(--r-pill);
-  background: var(--surface-3);
   transition:
     transform var(--t-slow) var(--ease-spring),
     width var(--t-slow) var(--ease-spring);
 }
 
 .seg-btn {
-  position: relative;
-  padding: 7px 16px;
-  border-radius: var(--r-pill);
-  color: var(--muted);
-  font-weight: 600;
-  font-size: 13.5px;
-  transition: color var(--t-fast);
-}
-
-.seg-btn:hover,
-.seg-btn.on {
-  color: var(--text);
+  flex: none;
+  padding: 6px 14px;
+  font-size: 13px;
 }
 
 @media (prefers-reduced-motion: reduce) {

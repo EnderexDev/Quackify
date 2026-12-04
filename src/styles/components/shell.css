@@ -1,35 +1,55 @@
-/* Shell: the top bar, Your Library, the page, the right-hand panel and the player, over the aura.
-   The widths here match NARROW and COMPACT in App.tsx. */
+/* Shell (layout spec "Layout novo", 04/12/26): under the title bar, left to right, the rail of
+   icons, Your Library, the page and the queue; the player at the bottom from Your Library to the
+   right edge, the rail down to the window's bottom. Floating panels with the kit's gap between
+   them, over the aura. The widths here match NARROW and COMPACT in App.tsx. */
 
 .shell {
-  --side-w: minmax(240px, 300px);
+  --side-w: minmax(232px, 280px);
+  --queue-w: minmax(260px, 310px);
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: var(--side-w) minmax(0, 1fr);
-  grid-template-rows: 60px minmax(0, 1fr) 88px;
+  grid-template-columns: var(--kit-rail-w) var(--side-w) minmax(0, 1fr);
+  grid-template-rows: var(--kit-titlebar-h) minmax(0, 1fr) 80px;
   grid-template-areas:
-    "top top"
-    "side main"
-    "player player";
+    "top top top"
+    "rail side main"
+    "rail player player";
   gap: var(--gap);
   height: 100%;
   padding: 0 var(--gap) var(--gap);
 }
 
 .shell.with-queue {
-  grid-template-columns: var(--side-w) minmax(0, 1fr) minmax(280px, 340px);
+  grid-template-columns: var(--kit-rail-w) var(--side-w) minmax(0, 1fr) var(--queue-w);
+  grid-template-areas:
+    "top top top top"
+    "rail side main queue"
+    "rail player player player";
+}
+
+/* Ctrl B, or a window below 1100px: Your Library's panel goes, its icons move into the rail. */
+.shell.side-collapsed {
+  grid-template-columns: var(--kit-rail-w) minmax(0, 1fr);
+  grid-template-areas:
+    "top top"
+    "rail main"
+    "rail player";
+}
+
+.shell.side-collapsed.with-queue {
+  grid-template-columns: var(--kit-rail-w) minmax(0, 1fr) var(--queue-w);
   grid-template-areas:
     "top top top"
-    "side main queue"
-    "player player player";
+    "rail main queue"
+    "rail player player";
 }
 
-/* Ctrl B, or a window below 1100px: Your Library as a 72px column of icons. */
-.shell.side-collapsed {
-  --side-w: 72px;
+.rail {
+  grid-area: rail;
 }
 
+/* Old glass panels still used inside pages and popups. */
 .panel {
   background: var(--glass);
   -webkit-backdrop-filter: var(--blur);
@@ -43,8 +63,10 @@
   grid-area: main;
   overflow-y: auto;
   position: relative;
-  /* FloatingScrollbar draws the bar over the page, so the page reaches the panel's edge. */
+  /* FloatingScrollbar draws the bar over the page, so the page reaches the column's edge. */
   scrollbar-width: none;
+  /* Rounded like the panels beside it, where the cards scroll away. */
+  border-radius: var(--kit-r-panel);
 }
 
 .floating-scrollbar {
@@ -84,7 +106,7 @@
 .panel-scrim {
   grid-area: main;
   z-index: 4;
-  border-radius: var(--r-lg);
+  border-radius: var(--kit-r-panel);
   background: var(--scrim);
   animation: fade-in var(--t-mid) var(--ease-out);
 }
@@ -93,7 +115,7 @@
   .shell .queue {
     grid-area: main;
     justify-self: end;
-    width: min(340px, 100%);
+    width: min(320px, 100%);
     z-index: 5;
     background: var(--glass-strong);
     box-shadow: var(--shadow-popup);
@@ -104,7 +126,7 @@
 /* Below 1100px the player is compact. */
 @media (max-width: 1099px) {
   .shell {
-    grid-template-rows: 60px minmax(0, 1fr) 72px;
+    grid-template-rows: var(--kit-titlebar-h) minmax(0, 1fr) 72px;
   }
 }
 
