@@ -12,6 +12,8 @@ pub const TRAY_ID: &str = "main";
 /// Passed by the Windows startup entry: start in the tray, without the window.
 pub const MINIMIZED_ARG: &str = "--minimized";
 
+/// Managed on the Builder (lib.rs), before any webview can call in.
+#[derive(Default)]
 pub struct Desktop {
     quitting: AtomicBool,
 }
@@ -60,7 +62,6 @@ pub fn set_start_with_windows(app: &AppHandle, on: bool) -> Result<bool, String>
 
 pub fn setup(app: &mut App) -> tauri::Result<()> {
     let name = crate::variant::name(app.handle());
-    app.manage(Desktop { quitting: AtomicBool::new(false) });
     crate::tray_menu::setup(app.handle())?;
 
     // No menu of Windows' own: a right click opens the app's (tray_menu.rs).

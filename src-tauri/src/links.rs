@@ -193,7 +193,7 @@ pub fn links_choose(app: AppHandle) -> Result<(), String> {
 /// from. Picking it stays the user's call. The dev build does not: the keys would point the
 /// official app's links at it.
 pub fn setup(app: &tauri::App) {
-    app.manage(Pending::default());
+    // Pending is managed on the Builder (lib.rs): the page asks links_take as soon as it loads.
     #[cfg(windows)]
     if !crate::variant::is_dev(app.handle())
         && let Err(e) = registry::register()

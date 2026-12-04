@@ -45,12 +45,20 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(spotify::SpotifyState::default())
         .manage(discord::Discord::default())
+        // Here, not in setup: the main page is already loading while setup runs, and setup lets
+        // its IPC calls in as soon as it builds the tray menu's webview (desktop::setup). A
+        // command that reads a state with state() before it is managed aborts the app (links_take
+        // did, about 1 start in 10). What setup manages itself is managed before that point, or
+        // read with try_state.
+        .manage(links::Pending::default())
+        .manage(desktop::Desktop::default())
         .setup(|app| {
             let hashes = app
                 .path()
                 .app_data_dir()
                 .ok()
                 .map(|dir| dir.join("pathfinder-hashes.json"));
+            // Pathfinder and Store need the app's paths, so they stay here, before any webview.
             app.manage(pathfinder::Pathfinder::new(hashes));
             // Before the tray and the player, which read it.
             app.manage(settings::Store::load(app.handle()));
