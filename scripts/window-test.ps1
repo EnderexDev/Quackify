@@ -642,14 +642,20 @@ JSON.stringify((() => {
   const pill = document.createElement('button');
   pill.className = 'kit-pill'; pill.textContent = 'Pill';
   document.body.appendChild(pill);
+  const box = document.createElement('div');
+  box.innerHTML = '<nav class="kit-rail kit-panel"><button class="kit-rail-item">R</button></nav><div class="kit-card" style="width:200px"><button class="kit-corner-btn">C</button></div><div class="kit-seg" style="width:200px"><button class="kit-seg-btn on">A</button><button class="kit-seg-btn">B</button></div>';
+  document.body.appendChild(box);
+  const size = (sel) => { const r = box.querySelector(sel).getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); };
   const b = document.querySelector('.topbar .window-controls button').getBoundingClientRect();
   const p = pill.getBoundingClientRect();
-  const out = { btn: Math.round(b.width) + 'x' + Math.round(b.height), pill: Math.round(p.height) };
-  pill.remove(); style.remove();
+  const out = { btn: Math.round(b.width) + 'x' + Math.round(b.height), pill: Math.round(p.height),
+    rail: size('.kit-rail').split('x')[0], item: size('.kit-rail-item'), corner: size('.kit-corner-btn'), card: size('.kit-card').split('x')[0], seg: size('.kit-seg-btn') };
+  box.remove(); pill.remove(); style.remove();
   return out;
 })())
 "@ | ConvertFrom-Json
     Check "shell" "kit buttons without a reset" ($raw.btn -eq "30x30" -and $raw.pill -eq 30) "window button $($raw.btn), pill height $($raw.pill)"
+    Check "shell" "kit layout pieces without a reset" ($raw.rail -eq "64" -and $raw.item -eq "42x42" -and $raw.corner -eq "28x28" -and $raw.card -eq "200" -and $raw.seg -match "^97x(2[4-9]|3[0-2])$") "rail $($raw.rail) wide, item $($raw.item), corner $($raw.corner), card $($raw.card) wide, segment $($raw.seg)"
 
     SetWidth 960
     Fit "shell" ".topbar"
@@ -704,9 +710,11 @@ JSON.stringify((() => {
   # ---------------------------------------------------------------- layout ----
   # The main window's layout (spec "Layout novo", 04/12/26): the rail, Your Library's panel, the
   # page, the queue and the player as floating panels. Each state is set through the recorder's
-  # storage (sidebarCollapsed, panel), so it never depends on what the profile kept; a toggle the
-  # page writes back to storage is toggled again before the end. Nothing here plays, likes or
-  # edits: only navigation, the palette, Ctrl B, the queue and the theme.
+  # storage (sidebarCollapsed, panel), so it never depends on what the profile kept; the values the
+  # profile had are read first and written back at the end (the page writes these two when Ctrl B
+  # or the queue button is used). Nothing here plays, likes or edits: only navigation, the
+  # palette, Ctrl B, the queue, the theme, the offline notice and the cinema mode (its fullscreen
+  # call held back).
 
   # Sizes the window so the page is $w x $h CSS pixels.
   function SetSize([int]$w, [int]$h) {
@@ -792,7 +800,6 @@ JSON.stringify((() => {
     Check "layout" "$tag rail icons" (($labels -join "|") -eq "$($RAIL.home)|Buscar|Explorar|$($RAIL.liked)|$($RAIL.settings)" -and $named) (($g.rail | % { "$($_[0])[$($_[1])]" }) -join " ")
     Check "layout" "$tag rail icons in view" ($g.lost.Count -eq 0) "outside the rail: $($g.lost -join ', ')"
     Check "layout" "$tag title bar pieces" ($g.crumb -match "\S" -and $g.search -match "O que tu quer ouvir\?" -and $g.search -match "Ctrl K") "crumb '$($g.crumb -replace '\s+', ' ')', search '$($g.search -replace '\s+', ' ')'"
-    $g
   }
 
   # The open page, by its icon: exactly one, white (the text colour), never the accent.
@@ -822,12 +829,18 @@ JSON.stringify((() => {
       settings = (RailJs $RAIL.settings)
       profile = "(async () => { document.querySelector('.avatar-btn').click(); await new Promise((r) => setTimeout(r, 300)); document.querySelector('.avatar-menu-head').click(); })()"
       card = "(async () => { $(RailJs $RAIL.home); await new Promise((r) => setTimeout(r, 1500)); const c = document.querySelector('.main .card'); if (c) c.click(); return !!c; })()"
+      showall = "(async () => { $(RailJs $RAIL.home); await new Promise((r) => setTimeout(r, 1500)); const b = document.querySelector('.main .show-all'); if (b) b.click(); return !!b; })()"
+      genre = "(async () => { $(RailJs 'Explorar'); await new Promise((r) => setTimeout(r, 1500)); const c = document.querySelector('.main .category'); if (c) c.click(); return !!c; })()"
+      search = "(async () => { document.querySelector('.topbar-search').click(); await new Promise((r) => setTimeout(r, 400)); const i = document.querySelector('.palette input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'rock'); i.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 1200)); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); })()"
+      artist = "(async () => { await new Promise((r) => setTimeout(r, 1500)); const c = [...document.querySelectorAll('.main .shelf .card')].find((e) => e.querySelector('.cover.round')); if (c) c.click(); return !!c; })()"
+      podcast = "(async () => { const k = [...document.querySelectorAll('.sidebar .side-cat, .rail .side-kind')].find((e) => /Podcasts/.test(e.textContent + (e.getAttribute('aria-label') || ''))); if (k) k.click(); await new Promise((r) => setTimeout(r, 1800)); const c = document.querySelector('.main .card, .main .library-row:not(.library-row-head)'); if (c) c.click(); return !!c; })()"
+      song = "window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', key: 'R', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))"
     }
     foreach ($k in $pages.Keys) {
       Eval $pages[$k] | Out-Null
       Start-Sleep -Milliseconds 2500
-      $r = Eval "JSON.stringify({ main: document.querySelector('.main').scrollWidth - document.querySelector('.main').clientWidth, doc: document.documentElement.scrollWidth - innerWidth, crumb: document.querySelector('.topbar-crumb').innerText, kids: document.querySelector('.main').children.length, failed: !!document.querySelector('.main .state-card') })" | ConvertFrom-Json
-      Check "pages" "$size $k renders, no overflow" ($r.main -le 0 -and $r.doc -le 0 -and $r.kids -gt 0) "main overflow $($r.main), page $($r.doc), crumb '$($r.crumb -replace '\s+', ' ')', failed card: $($r.failed)"
+      $r = Eval "JSON.stringify({ main: document.querySelector('.main').scrollWidth - document.querySelector('.main').clientWidth, doc: document.documentElement.scrollWidth - innerWidth, crumb: document.querySelector('.topbar-crumb').innerText, kids: document.querySelector('.main').children.length, failed: !!document.querySelector('.main .state-card'), rows: document.querySelectorAll('.main .track-row:not(.track-head)').length, squeezed: [...document.querySelectorAll('.main .track-row:not(.track-head) .track-main')].filter((e) => e.getBoundingClientRect().width < 90).length })" | ConvertFrom-Json
+      Check "pages" "$size $k renders, no overflow" ($r.main -le 0 -and $r.doc -le 0 -and $r.kids -gt 0 -and $r.squeezed -eq 0) "main overflow $($r.main), page $($r.doc), crumb '$($r.crumb -replace '\s+', ' ')', failed card: $($r.failed), song rows $($r.rows), with no room for the name $($r.squeezed)"
       foreach ($theme in "dark", "light") { SetTheme $theme; Shot "page-$k-$size-$theme" }
       SetTheme "dark"
     }
@@ -836,11 +849,15 @@ JSON.stringify((() => {
   function LayoutRun {
     "--- layout"
     $block = $BLOCK_DRAG + $WINDOW_CMDS
+    # What the profile kept, read as properties (the recorder only answers getItem).
+    $kept = Eval "JSON.stringify({ panel: localStorage.panel ?? null, sidebarCollapsed: localStorage.sidebarCollapsed ?? null })" | ConvertFrom-Json
+    $script:keptStorage = @{ panel = $kept.panel; sidebarCollapsed = $kept.sidebarCollapsed }
+    "  profile storage before: panel=$($kept.panel) sidebarCollapsed=$($kept.sidebarCollapsed)"
     # 1280x800, Your Library open and the queue docked.
     SetSize 1280 800
     Reload @{ block = $block; fake = @{}; storage = @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } ".rail"
     WaitFor "!!document.querySelector('.queue')" 10 | Out-Null
-    $null = CheckLayout "1280 open" @{ side = $true; queue = $true }
+    CheckLayout "1280 open" @{ side = $true; queue = $true }
     foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-1280-$theme-open" }
     SetTheme "dark"
 
@@ -879,7 +896,7 @@ JSON.stringify((() => {
 
     # Ctrl B collapses Your Library into the rail; the rail's library button expands it again.
     Click $script:ctrlB
-    $null = CheckLayout "1280 collapsed" @{ side = $false; queue = $true }
+    CheckLayout "1280 collapsed" @{ side = $false; queue = $true }
     foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-1280-$theme-collapsed" }
     SetTheme "dark"
     Click "document.querySelector('.rail .rail-expand').click()"
@@ -902,26 +919,58 @@ JSON.stringify((() => {
     # 960x620: the library in the rail by width, the player compact, the queue over the page.
     SetSize 960 620
     Reload @{ block = $block; fake = @{}; storage = @{ lang = "pt"; sidebarCollapsed = $null; panel = $null } } ".rail"
-    $null = CheckLayout "960" @{ side = $false; queue = $false }
+    CheckLayout "960" @{ side = $false; queue = $false }
     $compact = Eval "document.querySelector('.shell').classList.contains('compact') + ' ' + getComputedStyle(document.querySelector('.playerbar .slider.volume') || document.body).display"
     Check "layout" "960 compact player" ($compact -eq "true none") "compact class, volume bar display: $compact"
     foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-960-$theme" }
     SetTheme "dark"
     Click $script:queueBtn
-    $null = CheckLayout "960 queue" @{ side = $false; queue = $false; overlay = $true }
+    CheckLayout "960 queue" @{ side = $false; queue = $false; overlay = $true }
     foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-960-$theme-queue" }
     SetTheme "dark"
     Click $script:escKey
     Check "layout" "960 Escape closes the queue" (-not [bool](Eval "!!document.querySelector('.queue')"))
     # Ctrl B at 960 opens the library panel against the width's rule, and back.
     Click $script:ctrlB
-    $null = CheckLayout "960 library open" @{ side = $true; queue = $false }
+    CheckLayout "960 library open" @{ side = $true; queue = $false }
     foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-960-$theme-open" }
     SetTheme "dark"
     Click $script:ctrlB
     Fit "layout" ".topbar"
     PageSweep "960"
     SetSize 1280 800
+    Reload @{ block = $block; fake = @{}; storage = @{ lang = "pt" } } ".rail"
+
+    # No connection: the amber notice under the title bar, over the page, and gone when back.
+    Eval "Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }); window.dispatchEvent(new Event('offline'))" | Out-Null
+    Start-Sleep -Milliseconds 800
+    $o = Eval "JSON.stringify((() => { const e = document.querySelector('.offline'); if (!e) return null; const b = e.getBoundingClientRect(), t = document.querySelector('.topbar').getBoundingClientRect(), m = document.querySelector('.main').getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), bar: Math.round(t.bottom), main: [Math.round(m.left), Math.round(m.right)], mid: Math.round((b.left + b.right) / 2), w: innerWidth }; })())" | ConvertFrom-Json
+    Check "layout" "offline notice under the title bar" ($o -and $o.top -ge $o.bar -and $o.top -le $o.bar + 12) "$(if ($o) { "top $($o.top)-$($o.bottom), title bar ends $($o.bar), centre $($o.mid) of $($o.w)" } else { 'not shown' })"
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-1280-$theme-offline" }
+    SetTheme "dark"
+    Eval "delete navigator.onLine; window.dispatchEvent(new Event('online'))" | Out-Null
+    Start-Sleep -Milliseconds 600
+    Check "layout" "offline notice goes when back" (-not [bool](Eval "!!document.querySelector('.offline')"))
+
+    # The cinema mode covers the new shell and leaves it as it was (its fullscreen call held back).
+    Reload @{ block = ($block + @("plugin:window|set_fullscreen")); fake = @{}; storage = @{ lang = "pt" } } ".rail"
+    Click "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', code: 'F11', bubbles: true, cancelable: true }))"
+    $cin = Eval "JSON.stringify({ on: !!document.querySelector('.cinema'), under: document.querySelector('.shell').classList.contains('under-cinema'), asked: __qtCalls.includes('plugin:window|set_fullscreen') })" | ConvertFrom-Json
+    Check "layout" "F11 opens the cinema over the shell" ($cin.on -and $cin.under -and $cin.asked) "cinema=$($cin.on) shell under=$($cin.under) fullscreen asked=$($cin.asked)"
+    PageShot "layout-1280-dark-cinema"
+    Click "document.querySelector('.cinema-exit').click()"
+    $back = Eval "JSON.stringify({ cinema: !!document.querySelector('.cinema'), rail: !!document.querySelector('.rail'), under: document.querySelector('.shell').classList.contains('under-cinema') })" | ConvertFrom-Json
+    Check "layout" "cinema exit gives the shell back" (-not $back.cinema -and $back.rail -and -not $back.under) "cinema=$($back.cinema) rail=$($back.rail) under=$($back.under)"
+
+    # The profile's own values back, as they were before this run.
+    $restore = @()
+    foreach ($k in $script:keptStorage.Keys) {
+      $v = $script:keptStorage[$k]
+      $restore += if ($null -eq $v) { "localStorage.removeItem('$k')" } else { "localStorage.setItem('$k', '$v')" }
+    }
+    Eval ($restore -join "; ") | Out-Null
+    $now = Eval "JSON.stringify({ panel: localStorage.panel ?? null, sidebarCollapsed: localStorage.sidebarCollapsed ?? null })" | ConvertFrom-Json
+    Check "layout" "profile storage restored" ($now.panel -eq $script:keptStorage.panel -and $now.sidebarCollapsed -eq $script:keptStorage.sidebarCollapsed) "panel=$($now.panel) sidebarCollapsed=$($now.sidebarCollapsed) (before: panel=$($script:keptStorage.panel) sidebarCollapsed=$($script:keptStorage.sidebarCollapsed))"
   }
 
   # ---------------------------------------------------------------- run ----

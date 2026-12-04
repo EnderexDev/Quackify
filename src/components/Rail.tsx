@@ -34,7 +34,7 @@ export function Rail({ collapsed, onSearch, onExpand }: { collapsed: boolean; on
       <Item label={t("Explore")} on={route.page === "explore" || route.page === "browse"} onClick={() => nav.go({ page: "explore" })}>
         <GridIcon size={19} />
       </Item>
-      <Item label={t("Liked Songs")} on={route.page === "collection" && route.uri === LIKED_URI} onClick={() => nav.open(LIKED_URI)}>
+      <Item label={t("Liked Songs")} on={route.page === "collection" && route.uri.startsWith("spotify:collection")} onClick={() => nav.open(LIKED_URI)}>
         <HeartOutlineIcon size={19} />
       </Item>
       {collapsed ? (

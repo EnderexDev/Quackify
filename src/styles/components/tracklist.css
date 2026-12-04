@@ -271,7 +271,8 @@
 }
 
 /* By the list's own width, not the window's: with Your Library and the queue both open the page
-   column is narrow at any window size. The date added goes first, then the album. */
+   column is narrow at any window size. The date added goes first, then the album (or the plays,
+   which carry the album's class). */
 .tracklist {
   container: tracklist / inline-size;
 }
@@ -286,8 +287,9 @@
   }
 }
 
+/* Narrower still (an artist's popular songs beside its pick): the album, or the plays, go too. */
 @container tracklist (max-width: 540px) {
-  .tracklist:not(.no-album, .with-plays) .track-row {
+  .tracklist:not(.no-album) .track-row {
     --cols: 22px minmax(0, 1fr) 112px;
   }
 

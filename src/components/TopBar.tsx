@@ -17,8 +17,8 @@ function pageName(route: Route): string {
     case "search":
       return t("Search");
     case "collection":
-      // Liked Songs is spotify:collection:tracks, or the user:…:collection form.
-      return route.uri.includes(":collection")
+      // Liked Songs: a spotify:collection URI, as normalize.ts reads it.
+      return route.uri.startsWith("spotify:collection")
         ? t("Liked Songs")
         : route.uri.startsWith("spotify:album:")
           ? t("Album")

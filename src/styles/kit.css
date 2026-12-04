@@ -84,6 +84,7 @@
 /* ---- The rail: one column of icons ---- */
 
 .kit-rail {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;

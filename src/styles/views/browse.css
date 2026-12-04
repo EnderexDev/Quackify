@@ -198,8 +198,11 @@
   display: flex;
   align-items: flex-end;
   min-height: 150px;
-  margin: -20px -24px 24px;
+  /* A floating card on the aura since the page column lost its panel (layout spec, 04/12/26). */
+  margin: 0 0 24px;
   padding: 0 24px 20px;
+  border-radius: var(--kit-r-card);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
   overflow: hidden;
   background: linear-gradient(180deg, var(--tint), color-mix(in srgb, var(--tint) 35%, transparent));
 }
