@@ -433,9 +433,10 @@ function CollectionsRun {
       }
     }
 
-    # ---- The song page: a real song (its real lyrics), then made-up songs for the other states ----
+    # ---- The song page: made-up songs, their lyrics answered in the app's place (no real lyrics) ----
+    # Every name and lyric line here is invented: the song page never fetches a real song's lyrics.
     $songs = [ordered]@{
-      lyrics  = @{ uri = "spotify:track:4u7EnebtmKWzUH433cf5Qv"; name = "Bohemian Rhapsody"; artist = @{ uri = "spotify:artist:1dfeR4HaWDbWqFHLkxsg1d"; name = "Queen" }; album = @{ uri = "spotify:album:6i6folBtxKV28WX3msQ4FE"; name = "A Night At The Opera" }; ms = 354320 }
+      lyrics  = @{ uri = "spotify:track:0t3testsynced000000000a"; name = "Faixa de teste 1"; album = @{ uri = ""; name = "Album de teste" }; ms = 214000; answer = '{ "synced": true, "lines": [{ "start_ms": 0, "words": "Linha de teste um" }, { "start_ms": 4000, "words": "Linha de teste dois" }, { "start_ms": 8000, "words": "Linha de teste tres" }, { "start_ms": 12000, "words": "Linha de teste quatro" }, { "start_ms": 16000, "words": "Linha de teste cinco" }, { "start_ms": 20000, "words": "Linha de teste seis" }], "provider": "Test provider", "background": null, "text": null, "highlight": null }' }
       none    = @{ uri = "spotify:track:0t3testnolyrics0000000a"; name = "Test without lyrics"; answer = "null" }
       error   = @{ uri = "spotify:track:0t3testlyricsfail000000a"; name = "Test lyrics error"; fail = "test failure" }
       unsynced = @{ uri = "spotify:track:0t3testunsynced00000000a"; name = "Test unsynced lyrics"; answer = '{ "synced": false, "lines": [{ "start_ms": 0, "words": "First line, given by the test" }, { "start_ms": 0, "words": "Second line" }], "provider": "Test provider", "background": null, "text": null, "highlight": null }' }
@@ -444,7 +445,7 @@ function CollectionsRun {
       if ($size -eq "960" -and ($k -eq "error" -or $k -eq "unsynced")) { continue }
       $s = $songs[$k]
       # Built with @() around the whole if: an if's output unrolls a one-item array, and the page needs a list.
-      $artists = @(if ($s.artist) { $s.artist } else { @{ uri = "spotify:artist:1dfeR4HaWDbWqFHLkxsg1d"; name = "Queen" } })
+      $artists = @(if ($s.artist) { $s.artist } else { @{ uri = "spotify:artist:0t3testartist000000000a"; name = "Artista de teste" } })
       $now = @{ uri = $s.uri; name = $s.name; artists = [object[]]$artists; album = $(if ($s.album) { $s.album } else { @{ uri = ""; name = "Test album" } }); image = $null; duration_ms = $(if ($s.ms) { $s.ms } else { 200000 }) }
       $state = @{ connect = @{ local_device_id = "t3-local"; active_device_id = $null; devices = @(); playback = $null }; now_playing = $now }
       $storage = if ($size -eq "1280") { @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } else { @{ lang = "pt"; sidebarCollapsed = $null; panel = $null } }
@@ -458,7 +459,7 @@ function CollectionsRun {
       WaitFor "!document.querySelector('.main .song-lyrics .spinner')" 20 | Out-Null
       Start-Sleep -Milliseconds 1200
       $sv = JJ "const t = document.querySelector('.main .song-title'); const b = document.querySelector('.main .song-lyrics-body'); return { title: t ? t.innerText.replace(/\s+/g, ' ') : '', lines: document.querySelectorAll('.main .lyrics-line').length, synced: !!document.querySelector('.main .lyrics.synced'), empty: (document.querySelector('.main .song-lyrics .empty-state h3, .main .song-lyrics-state h3') || {}).innerText || '', note: !!document.querySelector('.main .song-lyrics-note'), provider: (document.querySelector('.main .song-lyrics-provider') || {}).innerText || '', retry: !!document.querySelector('.main .song-lyrics .pill-btn'), card: !!document.querySelector('.main .song-lyrics.kit-card'), lyricsH: b ? Math.round(b.getBoundingClientRect().height) : 0 }"
-      $what = switch ($k) { "lyrics" { "real song, real lyrics" } default { "made-up song and lyrics answer ($k)" } }
+      $what = switch ($k) { "lyrics" { "made-up song, made-up synced lyrics" } default { "made-up song and lyrics answer ($k)" } }
       Check "collections" "$size song page ($what)" ($okSong -and $sv.title -match [regex]::Escape($s.name) -and $sv.card) "title '$($sv.title)', lyrics card $($sv.card), lyrics area $($sv.lyricsH)px high"
       switch ($k) {
         "lyrics" { Check "collections" "$size song lyrics shown" ($sv.lines -ge 5) "lines $($sv.lines), synced $($sv.synced), provider '$($sv.provider)'" }
