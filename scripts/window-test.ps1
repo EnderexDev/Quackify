@@ -33,7 +33,7 @@ still is that app (same exe, same start time).
 Usage (build the Dev exe first: npx tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json):
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\window-test.ps1 `
     -Exe <any worktree>\src-tauri\target\debug\quackify.exe [-Port 9333] [-Out <folder>]
-    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash] [-SkipExtras]
+    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout] [-SkipExtras]
     [-WaitMinutes 20] [-EndLeftover]
   powershell ... -CloseToTrayOff [-SettingsFile "$env:APPDATA\dev.enderex.quackify.dev\settings.json"]
     (the settings file is kept byte for byte, changed for the run, written back and compared by hash)
@@ -68,7 +68,8 @@ param(
   [string]$AppArgs = "--minimized",
   # The Tauri label of the window under test.
   [string]$WindowLabel = "main",
-  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash"),
+  # "layout": the main window's layout (LayoutRun), apart from the title bar checks.
+  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
   [string]$SettingsFile = "$env:APPDATA\dev.enderex.quackify.dev\settings.json",
@@ -574,8 +575,8 @@ JSON.stringify((() => {
     $nodrag = @("$bar .window-controls button", "$bar .window-controls button svg")
     switch ($name) {
       "shell" {
-        DragMap $name $bar @(".topbar", ".topbar .brand", ".topbar .brand .app-logo", ".topbar .brand-name", ".topbar .topbar-end", ".topbar .window-controls") (
-          $nodrag + @(".topbar .nav-arrows button", ".topbar .segmented", ".topbar .seg-btn", ".topbar .topbar-search", ".topbar .topbar-hint", ".topbar .avatar-btn", ".topbar .avatar-btn .avatar"))
+        DragMap $name $bar @(".topbar", ".topbar .topbar-start", ".topbar .brand", ".topbar .brand .app-logo", ".topbar .topbar-crumb", ".topbar .brand-name", ".topbar .topbar-crumb b", ".topbar .topbar-right", ".topbar .topbar-end", ".topbar .window-controls") (
+          $nodrag + @(".topbar .nav-arrows button", ".topbar .topbar-search", ".topbar .topbar-search-text", ".topbar .topbar-hint", ".topbar .avatar-btn", ".topbar .avatar-btn .avatar"))
       }
       "webbar" {
         DragMap $name $bar @(".web-player-bar", ".web-player-bar .app-logo", ".web-player-bar strong", ".web-player-pill", ".web-player-note", ".web-player-bar .window-controls") (
@@ -641,14 +642,20 @@ JSON.stringify((() => {
   const pill = document.createElement('button');
   pill.className = 'kit-pill'; pill.textContent = 'Pill';
   document.body.appendChild(pill);
+  const box = document.createElement('div');
+  box.innerHTML = '<nav class="kit-rail kit-panel"><button class="kit-rail-item">R</button></nav><div class="kit-card" style="width:200px"><button class="kit-corner-btn">C</button></div><div class="kit-seg" style="width:200px"><button class="kit-seg-btn on">A</button><button class="kit-seg-btn">B</button></div>';
+  document.body.appendChild(box);
+  const size = (sel) => { const r = box.querySelector(sel).getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); };
   const b = document.querySelector('.topbar .window-controls button').getBoundingClientRect();
   const p = pill.getBoundingClientRect();
-  const out = { btn: Math.round(b.width) + 'x' + Math.round(b.height), pill: Math.round(p.height) };
-  pill.remove(); style.remove();
+  const out = { btn: Math.round(b.width) + 'x' + Math.round(b.height), pill: Math.round(p.height),
+    rail: size('.kit-rail').split('x')[0], item: size('.kit-rail-item'), corner: size('.kit-corner-btn'), card: size('.kit-card').split('x')[0], seg: size('.kit-seg-btn') };
+  box.remove(); pill.remove(); style.remove();
   return out;
 })())
 "@ | ConvertFrom-Json
     Check "shell" "kit buttons without a reset" ($raw.btn -eq "30x30" -and $raw.pill -eq 30) "window button $($raw.btn), pill height $($raw.pill)"
+    Check "shell" "kit layout pieces without a reset" ($raw.rail -eq "64" -and $raw.item -eq "42x42" -and $raw.corner -eq "28x28" -and $raw.card -eq "200" -and $raw.seg -match "^97x(2[4-9]|3[0-2])$") "rail $($raw.rail) wide, item $($raw.item), corner $($raw.corner), card $($raw.card) wide, segment $($raw.seg)"
 
     SetWidth 960
     Fit "shell" ".topbar"
@@ -700,6 +707,272 @@ JSON.stringify((() => {
     else { Check "shell" "close quits (setting off)" (-not $alive) "alive=$alive" }
   }
 
+  # ---------------------------------------------------------------- layout ----
+  # The main window's layout (spec "Layout novo", 04/12/26): the rail, Your Library's panel, the
+  # page, the queue and the player as floating panels. Each state is set through the recorder's
+  # storage (sidebarCollapsed, panel), so it never depends on what the profile kept; the values the
+  # profile had are read first and written back at the end (the page writes these two when Ctrl B
+  # or the queue button is used). Nothing here plays, likes or edits: only navigation, the
+  # palette, Ctrl B, the queue, the theme, the offline notice and the cinema mode (its fullscreen
+  # call held back).
+
+  # Sizes the window so the page is $w x $h CSS pixels.
+  function SetSize([int]$w, [int]$h) {
+    $r = [QW]::Rect($script:hwnd); $c = [QW]::ClientRect($script:hwnd)
+    $scale = [QW]::Dpi($script:hwnd) / 96.0
+    $ew = ($r[2] - $r[0]) - ($c[2] - $c[0]); $eh = ($r[3] - $r[1]) - ($c[3] - $c[1])
+    [QW]::Place($script:hwnd, $r[0], $r[1], [int][Math]::Round($w * $scale) + $ew, [int][Math]::Round($h * $scale) + $eh) | Out-Null
+    Start-Sleep -Milliseconds 1200
+  }
+
+  # The geometry of the shell as it is now: every panel's rect, what overlaps, what overflows.
+  $script:geo = @'
+(() => {
+  const R = (sel) => { const e = document.querySelector(sel); if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
+  const css = (sel, p) => { const e = document.querySelector(sel); return e ? getComputedStyle(e)[p] : null; };
+  const main = document.querySelector('.main');
+  const shell = document.querySelector('.shell');
+  const p = { top: R('.topbar'), rail: R('.rail'), side: R('.sidebar'), main: R('.main'), queue: R('.queue'), player: R('.playerbar') };
+  const overlay = !!document.querySelector('.panel-scrim');
+  const names = Object.keys(p).filter((k) => p[k] && !(overlay && k === 'queue'));
+  const hits = [];
+  for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) {
+    const a = p[names[i]], b = p[names[j]];
+    if (a.r > b.l + 0.5 && a.l < b.r - 0.5 && a.b > b.t + 0.5 && a.t < b.b - 0.5) hits.push(names[i] + '/' + names[j]);
+  }
+  const items = [...document.querySelectorAll('.rail .rail-item')];
+  const rail = document.querySelector('.rail').getBoundingClientRect();
+  const lost = items.filter((e) => { const b = e.getBoundingClientRect(); return b.top < rail.top || b.bottom > rail.bottom + 0.5; }).map((e) => e.getAttribute('aria-label'));
+  const lib = document.querySelector('.rail-library');
+  const on = items.filter((e) => e.classList.contains('on'));
+  const toRgb = (h) => /^#[0-9a-f]{6}$/i.test(h) ? 'rgb(' + parseInt(h.slice(1, 3), 16) + ', ' + parseInt(h.slice(3, 5), 16) + ', ' + parseInt(h.slice(5, 7), 16) + ')' : h;
+  const root = getComputedStyle(document.documentElement);
+  const wide = [...document.querySelectorAll('.shell *')].filter((e) => {
+    if (e.closest('.main')) return false;
+    const b = e.getBoundingClientRect();
+    return b.width && (b.right > innerWidth + 0.5 || b.left < -0.5) && getComputedStyle(e).position !== 'fixed';
+  }).slice(0, 4).map((e) => e.className || e.tagName);
+  return {
+    w: innerWidth, h: innerHeight, p, hits, overlay,
+    shellClass: shell.className.replace(/\s+/g, ' ').trim(),
+    docOverflow: document.documentElement.scrollWidth - innerWidth,
+    mainOverflow: main.scrollWidth - main.clientWidth,
+    topOverflow: document.querySelector('.topbar').scrollWidth - document.querySelector('.topbar').clientWidth,
+    wide,
+    rail: items.map((e) => [e.getAttribute('aria-label'), e.getAttribute('title') || e.getAttribute('data-tip'), e.tabIndex]),
+    lost,
+    lib: lib ? { scroll: lib.scrollHeight - lib.clientHeight, pins: lib.querySelectorAll('.side-pin').length, kinds: lib.querySelectorAll('.side-kind').length } : null,
+    on: on.map((e) => [e.getAttribute('aria-label'), getComputedStyle(e).backgroundColor, getComputedStyle(e).color]),
+    accent: toRgb(root.getPropertyValue('--accent').trim()), text: toRgb(root.getPropertyValue('--text').trim()),
+    crumb: (document.querySelector('.topbar-crumb') || {}).innerText,
+    search: (document.querySelector('.topbar-search') || {}).innerText,
+    mainBg: css('.main', 'backgroundColor'), mainBlur: css('.main', 'backdropFilter'),
+    playerRadius: css('.playerbar', 'borderTopLeftRadius'), sideRadius: css('.sidebar', 'borderTopLeftRadius'), railRadius: css('.rail', 'borderTopLeftRadius'),
+    gap: p.rail && p.main ? (p.side ? p.side.l - p.rail.r : p.main.l - p.rail.r) : null,
+  };
+})()
+'@
+
+  function Geo { Eval "JSON.stringify($script:geo)" | ConvertFrom-Json }
+
+  # The layout checks of one state: $expect.side (Your Library's panel shown), $expect.queue
+  # (docked queue), $expect.overlay (the queue over the page).
+  function CheckLayout([string]$tag, $expect) {
+    $g = Geo
+    $p = $g.p
+    Check "layout" "$tag size" ($g.w -gt 0) "$($g.w)x$($g.h), shell: $($g.shellClass)"
+    Check "layout" "$tag no overlap" ($g.hits.Count -eq 0) ($g.hits -join ", ")
+    Check "layout" "$tag no overflow" ($g.docOverflow -le 0 -and $g.mainOverflow -le 0 -and $g.topOverflow -le 0 -and $g.wide.Count -eq 0) "page $($g.docOverflow), main $($g.mainOverflow), title bar $($g.topOverflow), outside: $($g.wide -join ', ')"
+    Check "layout" "$tag library panel" ([bool]$p.side -eq [bool]$expect.side -and [bool]$g.lib -eq (-not $expect.side)) "panel=$([bool]$p.side) rail library=$([bool]$g.lib) $(if ($g.lib) { "pins $($g.lib.pins), kinds $($g.lib.kinds), scrolls $($g.lib.scroll)px" })"
+    $qd = [bool]$p.queue -and -not $g.overlay
+    Check "layout" "$tag queue" ($qd -eq [bool]$expect.queue -and $g.overlay -eq [bool]$expect.overlay) "docked=$qd overlay=$($g.overlay)"
+    # Order and reach: rail | library | page | queue; the rail down to the bottom; the player from
+    # the library (or the page) to the right edge, under them.
+    $first = if ($p.side) { $p.side } else { $p.main }
+    $right = if ($qd) { $p.queue.r } else { $p.main.r }
+    $ok = $p.rail.l -ge 0 -and $p.rail.r -lt $first.l -and $first.r -le $p.main.r -and $p.rail.t -eq $first.t -and [Math]::Abs($p.rail.b - $p.player.b) -le 1 -and
+      [Math]::Abs($p.player.l - $first.l) -le 1 -and [Math]::Abs($p.player.r - $right) -le 1 -and $p.player.t -gt $p.main.b -and [Math]::Abs($g.w - 10 - $p.player.r) -le 1 -and $p.top.b -le $p.rail.t
+    Check "layout" "$tag grid order" $ok "rail $($p.rail.l)-$($p.rail.r) x $($p.rail.t)-$($p.rail.b), first $($first.l)-$($first.r), main $($p.main.l)-$($p.main.r) x $($p.main.t)-$($p.main.b), player $($p.player.l)-$($p.player.r) x $($p.player.t)-$($p.player.b)"
+    Check "layout" "$tag gap 10, radii" ($g.gap -eq 10 -and $g.railRadius -eq "20px" -and $g.playerRadius -eq "22px" -and ($g.sideRadius -eq "20px" -or -not $p.side)) "gap $($g.gap), rail $($g.railRadius), library $($g.sideRadius), player $($g.playerRadius)"
+    Check "layout" "$tag page column bare" ($g.mainBg -eq "rgba(0, 0, 0, 0)" -and $g.mainBlur -eq "none") "background $($g.mainBg), blur $($g.mainBlur)"
+    $labels = @($g.rail | % { $_[0] })
+    $named = @($g.rail | ? { $_[0] -and $_[1] -and $_[2] -ge 0 }).Count -eq $g.rail.Count
+    Check "layout" "$tag rail icons" (($labels -join "|") -eq "$($RAIL.home)|Buscar|Explorar|$($RAIL.liked)|$($RAIL.settings)" -and $named) (($g.rail | % { "$($_[0])[$($_[1])]" }) -join " ")
+    Check "layout" "$tag rail icons in view" ($g.lost.Count -eq 0) "outside the rail: $($g.lost -join ', ')"
+    Check "layout" "$tag title bar pieces" ($g.crumb -match "\S" -and $g.search -match "O que tu quer ouvir\?" -and $g.search -match "Ctrl K") "crumb '$($g.crumb -replace '\s+', ' ')', search '$($g.search -replace '\s+', ' ')'"
+  }
+
+  # The open page, by its icon: exactly one, white (the text colour), never the accent.
+  function CheckOn([string]$tag, [string]$want) {
+    $g = Geo
+    $ok = $g.on.Count -eq 1 -and $g.on[0][0] -eq $want -and $g.on[0][1] -ne $g.accent -and $g.on[0][1] -eq $g.text
+    Check "layout" "$tag active icon" $ok "$(($g.on | % { "$($_[0]) bg $($_[1])" }) -join '; ') (accent $($g.accent), text $($g.text)), crumb '$($g.crumb -replace '\s+', ' ')'"
+  }
+
+  # The rail's Portuguese names, spelled with char codes: the file stays ASCII for Windows PowerShell.
+  $RAIL = @{ home = "In$([char]0xED)cio"; liked = "M$([char]0xFA)sicas Curtidas"; settings = "Configura$([char]0xE7)$([char]0xF5)es" }
+
+  function Click([string]$js) { Eval $js | Out-Null; Start-Sleep -Milliseconds 900 }
+  function RailJs([string]$label) { "document.querySelector('.rail .rail-item[aria-label=`"$label`"]').click()" }
+  function RailClick([string]$label) { Click (RailJs $label) }
+  $script:escKey = "(document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))"
+  $script:ctrlB = "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ctrlKey: true, bubbles: true, cancelable: true }))"
+  $script:queueBtn = "document.querySelector('.playerbar button[aria-label=`"Fila`"]').click()"
+
+  # Every page reached by a click, in both themes: no overflow sideways, and one capture each.
+  function PageSweep([string]$size) {
+    $pages = [ordered]@{
+      home = (RailJs $RAIL.home)
+      explore = (RailJs "Explorar")
+      liked = (RailJs $RAIL.liked)
+      library = "(document.querySelector('.sidebar-title') || document.querySelector('.rail .side-kind')).click()"
+      settings = (RailJs $RAIL.settings)
+      profile = "(async () => { document.querySelector('.avatar-btn').click(); await new Promise((r) => setTimeout(r, 300)); document.querySelector('.avatar-menu-head').click(); })()"
+      card = "(async () => { $(RailJs $RAIL.home); await new Promise((r) => setTimeout(r, 1500)); const c = document.querySelector('.main .card'); if (c) c.click(); return !!c; })()"
+      showall = "(async () => { $(RailJs $RAIL.home); await new Promise((r) => setTimeout(r, 1500)); const b = document.querySelector('.main .show-all'); if (b) b.click(); return !!b; })()"
+      genre = "(async () => { $(RailJs 'Explorar'); await new Promise((r) => setTimeout(r, 1500)); const c = document.querySelector('.main .category'); if (c) c.click(); return !!c; })()"
+      search = "(async () => { document.querySelector('.topbar-search').click(); await new Promise((r) => setTimeout(r, 400)); const i = document.querySelector('.palette input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'rock'); i.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 1200)); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); })()"
+      artist = "(async () => { await new Promise((r) => setTimeout(r, 1500)); const c = [...document.querySelectorAll('.main .shelf .card')].find((e) => e.querySelector('.cover.round')); if (c) c.click(); return !!c; })()"
+      podcast = "(async () => { const k = [...document.querySelectorAll('.sidebar .side-cat, .rail .side-kind')].find((e) => /Podcasts/.test(e.textContent + (e.getAttribute('aria-label') || ''))); if (k) k.click(); await new Promise((r) => setTimeout(r, 1800)); const c = document.querySelector('.main .card, .main .library-row:not(.library-row-head)'); if (c) c.click(); return !!c; })()"
+      song = "window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', key: 'R', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))"
+    }
+    foreach ($k in $pages.Keys) {
+      Eval $pages[$k] | Out-Null
+      Start-Sleep -Milliseconds 2500
+      $r = Eval "JSON.stringify({ main: document.querySelector('.main').scrollWidth - document.querySelector('.main').clientWidth, doc: document.documentElement.scrollWidth - innerWidth, crumb: document.querySelector('.topbar-crumb').innerText, kids: document.querySelector('.main').children.length, failed: !!document.querySelector('.main .state-card'), rows: document.querySelectorAll('.main .track-row:not(.track-head)').length, squeezed: [...document.querySelectorAll('.main .track-row:not(.track-head) .track-main')].filter((e) => e.getBoundingClientRect().width < 90).length })" | ConvertFrom-Json
+      Check "pages" "$size $k renders, no overflow" ($r.main -le 0 -and $r.doc -le 0 -and $r.kids -gt 0 -and $r.squeezed -eq 0) "main overflow $($r.main), page $($r.doc), crumb '$($r.crumb -replace '\s+', ' ')', failed card: $($r.failed), song rows $($r.rows), with no room for the name $($r.squeezed)"
+      foreach ($theme in "dark", "light") { SetTheme $theme; Shot "page-$k-$size-$theme" }
+      SetTheme "dark"
+    }
+  }
+
+  function LayoutRun {
+    "--- layout"
+    $block = $BLOCK_DRAG + $WINDOW_CMDS
+    # What the profile kept, read as properties (the recorder only answers getItem).
+    $kept = Eval "JSON.stringify({ panel: localStorage.panel ?? null, sidebarCollapsed: localStorage.sidebarCollapsed ?? null })" | ConvertFrom-Json
+    $script:keptStorage = @{ panel = $kept.panel; sidebarCollapsed = $kept.sidebarCollapsed }
+    "  profile storage before: panel=$($kept.panel) sidebarCollapsed=$($kept.sidebarCollapsed)"
+    # 1280x800, Your Library open and the queue docked.
+    SetSize 1280 800
+    Reload @{ block = $block; fake = @{}; storage = @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } ".rail"
+    WaitFor "!!document.querySelector('.queue')" 10 | Out-Null
+    CheckLayout "1280 open" @{ side = $true; queue = $true }
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-1280-$theme-open" }
+    SetTheme "dark"
+
+    # The rail's icons fire their action, and the open page's icon is white.
+    CheckOn "1280 start" $RAIL.home
+    RailClick "Explorar"; CheckOn "1280 explore" "Explorar"
+    RailClick $RAIL.liked; CheckOn "1280 liked" $RAIL.liked
+    RailClick $RAIL.settings; CheckOn "1280 settings" $RAIL.settings
+    RailClick $RAIL.home; CheckOn "1280 home" $RAIL.home
+    RailClick "Buscar"
+    Check "layout" "rail search opens the palette" ([bool](Eval "!!document.querySelector('.palette-backdrop')"))
+    Click $script:escKey
+    Click "document.querySelector('.topbar-search').click()"
+    Check "layout" "search pill opens the palette" ([bool](Eval "!!document.querySelector('.palette-backdrop')"))
+    Click $script:escKey
+    Check "layout" "palette closed" (-not [bool](Eval "!!document.querySelector('.palette-backdrop')"))
+    # Back and forward in the title bar.
+    RailClick "Explorar"
+    Click "document.querySelector('.nav-arrows button').click()"
+    $c1 = Eval "document.querySelector('.topbar-crumb b').innerText"
+    Click "document.querySelectorAll('.nav-arrows button')[1].click()"
+    $c2 = Eval "document.querySelector('.topbar-crumb b').innerText"
+    Check "layout" "back and forward" ($c1 -eq $RAIL.home -and $c2 -eq "Explorar") "back: $c1, forward: $c2"
+    RailClick $RAIL.home
+
+    # The queue: History as a pill, the player's queue button and Alt Shift Q close and open it.
+    Click "[...document.querySelectorAll('.queue-tabs .seg-btn')][1].click()"
+    $tab = Eval "JSON.stringify([...document.querySelectorAll('.queue-tabs .seg-btn')].map((b) => b.classList.contains('on')))"
+    Check "layout" "queue tabs as pills" ($tab -eq "[false,true]" -and [bool](Eval "!!document.querySelector('.queue-tabs.kit-seg .kit-seg-pill')")) $tab
+    Click "[...document.querySelectorAll('.queue-tabs .seg-btn')][0].click()"
+    Click $script:queueBtn
+    $closed = -not [bool](Eval "!!document.querySelector('.queue')")
+    Click "window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'Q', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))"
+    $open = [bool](Eval "!!document.querySelector('.queue')")
+    Check "layout" "queue button and Alt Shift Q" ($closed -and $open) "closed by the button: $closed, open by the keys: $open"
+
+    # Ctrl B collapses Your Library into the rail; the rail's library button expands it again.
+    Click $script:ctrlB
+    CheckLayout "1280 collapsed" @{ side = $false; queue = $true }
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-1280-$theme-collapsed" }
+    SetTheme "dark"
+    Click "document.querySelector('.rail .rail-expand').click()"
+    Check "layout" "rail library button expands" ([bool](Eval "!!document.querySelector('.sidebar')"))
+    # A kind in the collapsed rail opens its page.
+    Click $script:ctrlB
+    Click "document.querySelector('.rail .side-kind').click()"
+    $crumb = Eval "document.querySelector('.topbar-crumb b').innerText"
+    Check "layout" "rail kind opens its page" ($crumb -match "Biblioteca|Playlists") "crumb $crumb"
+    Click $script:ctrlB
+    Check "layout" "Ctrl B again expands" ([bool](Eval "!!document.querySelector('.sidebar')"))
+    RailClick $RAIL.home
+    # The palette still lists the library command (commands are searched after a >).
+    Click "document.querySelector('.topbar-search').click()"
+    $cmd = Eval "(async () => { const i = document.querySelector('.palette input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, '>biblioteca'); i.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 500)); return [...document.querySelectorAll('.palette *')].some((e) => e.children.length === 0 && /Recolher Sua Biblioteca/.test(e.textContent)); })()"
+    Check "layout" "palette has the library command" ([bool]$cmd)
+    Click $script:escKey
+    PageSweep "1280"
+
+    # 960x620: the library in the rail by width, the player compact, the queue over the page.
+    SetSize 960 620
+    Reload @{ block = $block; fake = @{}; storage = @{ lang = "pt"; sidebarCollapsed = $null; panel = $null } } ".rail"
+    CheckLayout "960" @{ side = $false; queue = $false }
+    $compact = Eval "document.querySelector('.shell').classList.contains('compact') + ' ' + getComputedStyle(document.querySelector('.playerbar .slider.volume') || document.body).display"
+    Check "layout" "960 compact player" ($compact -eq "true none") "compact class, volume bar display: $compact"
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-960-$theme" }
+    SetTheme "dark"
+    Click $script:queueBtn
+    CheckLayout "960 queue" @{ side = $false; queue = $false; overlay = $true }
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-960-$theme-queue" }
+    SetTheme "dark"
+    Click $script:escKey
+    Check "layout" "960 Escape closes the queue" (-not [bool](Eval "!!document.querySelector('.queue')"))
+    # Ctrl B at 960 opens the library panel against the width's rule, and back.
+    Click $script:ctrlB
+    CheckLayout "960 library open" @{ side = $true; queue = $false }
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-960-$theme-open" }
+    SetTheme "dark"
+    Click $script:ctrlB
+    Fit "layout" ".topbar"
+    PageSweep "960"
+    SetSize 1280 800
+    Reload @{ block = $block; fake = @{}; storage = @{ lang = "pt" } } ".rail"
+
+    # No connection: the amber notice under the title bar, over the page, and gone when back.
+    Eval "Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }); window.dispatchEvent(new Event('offline'))" | Out-Null
+    Start-Sleep -Milliseconds 800
+    $o = Eval "JSON.stringify((() => { const e = document.querySelector('.offline'); if (!e) return null; const b = e.getBoundingClientRect(), t = document.querySelector('.topbar').getBoundingClientRect(), m = document.querySelector('.main').getBoundingClientRect(); return { top: Math.round(b.top), bottom: Math.round(b.bottom), bar: Math.round(t.bottom), main: [Math.round(m.left), Math.round(m.right)], mid: Math.round((b.left + b.right) / 2), w: innerWidth }; })())" | ConvertFrom-Json
+    Check "layout" "offline notice under the title bar" ($o -and $o.top -ge $o.bar -and $o.top -le $o.bar + 12) "$(if ($o) { "top $($o.top)-$($o.bottom), title bar ends $($o.bar), centre $($o.mid) of $($o.w)" } else { 'not shown' })"
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "layout-1280-$theme-offline" }
+    SetTheme "dark"
+    Eval "delete navigator.onLine; window.dispatchEvent(new Event('online'))" | Out-Null
+    Start-Sleep -Milliseconds 600
+    Check "layout" "offline notice goes when back" (-not [bool](Eval "!!document.querySelector('.offline')"))
+
+    # The cinema mode covers the new shell and leaves it as it was (its fullscreen call held back).
+    Reload @{ block = ($block + @("plugin:window|set_fullscreen")); fake = @{}; storage = @{ lang = "pt" } } ".rail"
+    Click "window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F11', code: 'F11', bubbles: true, cancelable: true }))"
+    $cin = Eval "JSON.stringify({ on: !!document.querySelector('.cinema'), under: document.querySelector('.shell').classList.contains('under-cinema'), asked: __qtCalls.includes('plugin:window|set_fullscreen') })" | ConvertFrom-Json
+    Check "layout" "F11 opens the cinema over the shell" ($cin.on -and $cin.under -and $cin.asked) "cinema=$($cin.on) shell under=$($cin.under) fullscreen asked=$($cin.asked)"
+    PageShot "layout-1280-dark-cinema"
+    Click "document.querySelector('.cinema-exit').click()"
+    $back = Eval "JSON.stringify({ cinema: !!document.querySelector('.cinema'), rail: !!document.querySelector('.rail'), under: document.querySelector('.shell').classList.contains('under-cinema') })" | ConvertFrom-Json
+    Check "layout" "cinema exit gives the shell back" (-not $back.cinema -and $back.rail -and -not $back.under) "cinema=$($back.cinema) rail=$($back.rail) under=$($back.under)"
+
+    # The profile's own values back, as they were before this run.
+    $restore = @()
+    foreach ($k in $script:keptStorage.Keys) {
+      $v = $script:keptStorage[$k]
+      $restore += if ($null -eq $v) { "localStorage.removeItem('$k')" } else { "localStorage.setItem('$k', '$v')" }
+    }
+    Eval ($restore -join "; ") | Out-Null
+    $now = Eval "JSON.stringify({ panel: localStorage.panel ?? null, sidebarCollapsed: localStorage.sidebarCollapsed ?? null })" | ConvertFrom-Json
+    Check "layout" "profile storage restored" ($now.panel -eq $script:keptStorage.panel -and $now.sidebarCollapsed -eq $script:keptStorage.sidebarCollapsed) "panel=$($now.panel) sidebarCollapsed=$($now.sidebarCollapsed) (before: panel=$($script:keptStorage.panel) sidebarCollapsed=$($script:keptStorage.sidebarCollapsed))"
+  }
+
   # ---------------------------------------------------------------- run ----
 
   if ($CloseToTrayOff) {
@@ -725,7 +998,8 @@ JSON.stringify((() => {
     }
   } else {
     Launch; Connect
-    foreach ($name in $Screens) { if ($name) { RunSurface $name } }
+    foreach ($name in $Screens) { if ($name -and $SURFACES.Contains($name)) { RunSurface $name } }
+    if ($Screens -contains "layout") { LayoutRun }
     if (-not $SkipExtras) { ShellExtras }
   }
 } finally {

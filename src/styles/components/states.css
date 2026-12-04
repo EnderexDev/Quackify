@@ -163,10 +163,10 @@
   box-shadow: var(--shadow-cover);
 }
 
-/* No connection: an amber pill under the top bar. */
+/* No connection: an amber pill under the title bar. */
 .offline {
   position: fixed;
-  top: 66px;
+  top: calc(var(--kit-titlebar-h) + 8px);
   left: 50%;
   z-index: 35;
   transform: translateX(-50%);

@@ -1,7 +1,10 @@
-/* Pages */
+/* Pages. The page column has no panel of its own (layout spec, 04/12/26): a page sits on the
+   aura and each of its blocks is a floating card (kit.css .kit-card). The padding leaves room for
+   the cards' shadow and their lift on hover. */
 
 .page {
-  padding: 20px 24px 40px;
+  /* 10px at the sides: a shelf's row reaches 10px past the page for its cards' lift. */
+  padding: 6px 10px 28px;
   min-height: 100%;
 }
 
@@ -9,6 +12,19 @@
   display: grid;
   place-content: center;
   text-align: center;
+}
+
+/* A failed page's message, and an empty state put straight on a page: a floating card. */
+.state-card,
+.page > .empty-state {
+  min-width: min(440px, 100%);
+  padding: 40px 32px;
+  border-radius: var(--kit-r-card);
+  border: 1px solid var(--line);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
 }
 
 .greeting {
@@ -30,9 +46,11 @@
   align-items: center;
   gap: 12px;
   height: 56px;
-  border-radius: 6px;
+  border-radius: 14px;
   overflow: hidden;
-  background: var(--surface-2);
+  background: var(--glass);
+  border: 1px solid var(--line);
+  box-shadow: 0 6px 18px var(--kit-shadow-color);
   cursor: pointer;
   position: relative;
   transition: background 0.15s;
@@ -85,9 +103,10 @@
 
 .shelf h2,
 .page h2 {
-  font-size: 22px;
-  font-weight: 800;
-  margin-bottom: 12px;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin-bottom: 10px;
 }
 
 /* One row of cards that scrolls sideways: as many whole cards as fit (about 168px each), the
@@ -96,16 +115,16 @@
   --cols: 2;
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: calc((100% - (var(--cols) - 1) * 8px) / var(--cols));
+  grid-auto-columns: calc((100% - (var(--cols) - 1) * 10px) / var(--cols));
   overflow-x: auto;
   overscroll-behavior-x: contain;
   scrollbar-width: none;
   scroll-snap-type: x mandatory;
-  column-gap: 8px;
-  /* Room for a card lifting on hover and a playlist's tab, which the overflow would cut. */
-  padding: 6px 10px 0;
+  column-gap: 10px;
+  /* Room for a card lifting on hover, its shadow and a playlist's tab, which the overflow would cut. */
+  padding: 6px 10px 18px;
   scroll-padding: 0 10px;
-  margin: -6px -10px 0;
+  margin: -6px -10px -12px;
 }
 
 .shelf-row > * {
@@ -151,18 +170,25 @@
   }
 }
 
+/* Each card is its own floating card: the app's glass without the blur (a row of blurred cards
+   over the moving aura costs frames), a hairline, the kit's card corners and a soft shadow. */
 .card {
   padding: 10px;
-  border-radius: 16px;
+  border-radius: var(--kit-r-card);
+  border: 1px solid var(--line);
+  background: var(--glass);
+  box-shadow: 0 8px 22px var(--kit-shadow-color);
   cursor: pointer;
   min-width: 0;
   transition:
     background var(--t-fast),
+    border-color var(--t-fast),
     transform var(--t-mid) var(--ease-out);
 }
 
 .card:hover {
-  background: var(--surface-2);
+  background: color-mix(in srgb, var(--glass) 70%, var(--surface-3));
+  border-color: var(--surface-3);
   transform: translateY(-4px);
 }
 
@@ -173,7 +199,7 @@
 }
 
 .card-art .cover:not(.round, .shape-show) {
-  border-radius: 8%;
+  border-radius: 12px;
 }
 
 /* The kind, on the cover's corner: Playlist, Album, Single, EP, Podcast. */
@@ -226,7 +252,7 @@
 }
 
 .card-title {
-  font-weight: 700;
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

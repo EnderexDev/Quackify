@@ -177,23 +177,23 @@ export function QueuePanel({ onClose }: { onClose: () => void }) {
   const n = (count: number) => (count === 1 ? t("1 song") : t("{n} songs", { n: count }));
 
   return (
-    <aside className="queue panel">
+    <aside className="queue kit-panel">
       <div className="queue-head">
         <h2>{t("Queue")}</h2>
-        <Segmented
-          className="queue-tabs"
-          label={t("Queue or history")}
-          options={[
-            { id: "queue", label: t("Queue") },
-            { id: "history", label: t("History") },
-          ]}
-          value={tab}
-          onChange={setTab}
-        />
         <button className="icon-btn queue-close" aria-label={t("Close queue")} title={t("Close")} onClick={onClose}>
           <CloseIcon size={16} />
         </button>
       </div>
+      <Segmented
+        className="queue-tabs"
+        label={t("Queue or history")}
+        options={[
+          { id: "queue", label: t("Queue") },
+          { id: "history", label: t("History") },
+        ]}
+        value={tab}
+        onChange={setTab}
+      />
       <div className="queue-body">
         {tab === "queue" && !player.track && <p className="muted pad">{t("Nothing is playing.")}</p>}
         {tab === "queue" && player.track && (

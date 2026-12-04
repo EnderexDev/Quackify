@@ -21,11 +21,12 @@
   grid-template-columns: minmax(180px, 1fr) minmax(320px, 2fr) minmax(180px, 1fr);
   align-items: center;
   gap: 16px;
-  padding: 0 12px;
+  padding: 0 14px 0 12px;
+  /* A floating panel (layout spec, 04/12/26): the mockup's 22px corners and the kit's shadow. */
   border-radius: var(--r-lg);
   border: 1px solid var(--line);
   color: var(--text);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
 }
 
 .playerbar::before {

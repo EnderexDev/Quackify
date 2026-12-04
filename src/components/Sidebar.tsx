@@ -62,11 +62,12 @@ function useCounts() {
 }
 
 /**
- * Your Library as a tree: the pinned items as big covers, then Liked Songs and one row per kind
- * with its count. A kind opens in place with its first items (folders open inside Playlists),
- * and its row opens the whole page. Narrow, it collapses to the pinned covers and the kinds.
+ * Your Library as a tree, in its own floating panel: the pinned items as big covers, then Liked
+ * Songs and one row per kind with its count. A kind opens in place with its first items (folders
+ * open inside Playlists), and its row opens the whole page. Collapsed, the panel goes and
+ * RailLibrary shows the pinned covers and the kinds in the rail.
  */
-export function Sidebar({ collapsed = false, onExpand }: { collapsed?: boolean; onExpand?: () => void }) {
+export function Sidebar() {
   const nav = useNav();
   const playingContext = usePlayerSelect((p) => p.contextUri);
   const isPlaying = usePlayerSelect((p) => p.playing);
@@ -90,59 +91,8 @@ export function Sidebar({ collapsed = false, onExpand }: { collapsed?: boolean; 
         : null;
   const openKind = (filter: Filter) => nav.go({ page: "library", filter });
 
-  if (collapsed) {
-    // Narrow: the pinned covers and one icon per kind; a kind opens its whole page.
-    return (
-      <aside className="sidebar sidebar-collapsed panel">
-        <button className="side-icon" aria-label={t("Expand Your Library")} title={t("Expand Your Library (Ctrl B)")} onClick={onExpand}>
-          <LibraryIcon size={22} />
-        </button>
-        <div className="side-sep" />
-        <div className="side-pins">
-          {pinned.map((c) => (
-            <button
-              key={c.uri}
-              className={`side-pin ${playingContext === c.uri ? "playing" : ""} ${openUri === c.uri ? "open" : ""}`}
-              title={c.title}
-              aria-label={c.title}
-              onClick={() => nav.open(c.uri, c.title)}
-              onContextMenu={(e) => actions.onMenu(e, c)}
-            >
-              <Cover src={c.image} kind={c.kind} />
-            </button>
-          ))}
-        </div>
-        <div className="side-sep" />
-        <button
-          className={`side-kind ${openUri === LIKED.uri ? "open" : ""}`}
-          style={{ "--kind": LIKED_TINT } as React.CSSProperties}
-          title={t("Liked Songs")}
-          aria-label={t("Liked Songs")}
-          onClick={() => nav.open(LIKED.uri)}
-        >
-          <HeartIcon size={16} />
-        </button>
-        {CATEGORIES.map((k) => (
-          <button
-            key={k.filter}
-            className={`side-kind ${openFilter === k.filter ? "open" : ""}`}
-            style={{ "--kind": k.tint } as React.CSSProperties}
-            title={k.label()}
-            aria-label={k.label()}
-            onClick={() => openKind(k.filter)}
-          >
-            {k.icon}
-          </button>
-        ))}
-        <button className="side-new" aria-label={t("Create playlist")} title={t("Create playlist (Ctrl N)")} onClick={() => newPlaylist()}>
-          <PlusIcon size={18} />
-        </button>
-      </aside>
-    );
-  }
-
   return (
-    <aside className="sidebar panel">
+    <aside className="sidebar kit-panel">
       <div className="sidebar-head">
         <button className="sidebar-title" title={t("Open Your Library")} onClick={() => openKind(openFilter ?? "Playlists")}>
           <LibraryIcon size={22} />
@@ -229,6 +179,60 @@ export function Sidebar({ collapsed = false, onExpand }: { collapsed?: boolean; 
         {t("New playlist")}
       </button>
     </aside>
+  );
+}
+
+/**
+ * Your Library collapsed (Ctrl B, or a window below 1100px), inside the rail: the button that
+ * expands it, the pinned covers (the one playing with the yellow ring), one icon per kind, and New
+ * playlist. Liked Songs is already one of the rail's own icons. Scrolls when the window is short.
+ */
+export function RailLibrary({ onExpand }: { onExpand: () => void }) {
+  const nav = useNav();
+  const playingContext = usePlayerSelect((p) => p.contextUri);
+  const actions = useLibraryActions();
+  const root = useLibraryPages({ filter: null, sort: "Recents" });
+  const pinned = root.items.filter((c) => c.pinned).slice(0, 4);
+  const route = nav.route;
+  const openFilter = route.page === "library" && !route.folder ? route.filter : null;
+  const openUri = route.page === "collection" || route.page === "artist" || route.page === "show" ? route.uri : null;
+
+  return (
+    <div className="rail-library sidebar-collapsed">
+      <button className="kit-rail-item rail-expand" aria-label={t("Expand Your Library")} title={t("Expand Your Library (Ctrl B)")} onClick={onExpand}>
+        <LibraryIcon size={20} />
+      </button>
+      <div className="side-pins">
+        {pinned.map((c) => (
+          <button
+            key={c.uri}
+            className={`side-pin ${playingContext === c.uri ? "playing" : ""} ${openUri === c.uri ? "open" : ""}`}
+            title={c.title}
+            aria-label={c.title}
+            onClick={() => nav.open(c.uri, c.title)}
+            onContextMenu={(e) => actions.onMenu(e, c)}
+          >
+            <Cover src={c.image} kind={c.kind} />
+          </button>
+        ))}
+      </div>
+      <span className="kit-rail-sep" />
+      {CATEGORIES.map((k) => (
+        <button
+          key={k.filter}
+          className={`side-kind ${openFilter === k.filter ? "open" : ""}`}
+          style={{ "--kind": k.tint } as React.CSSProperties}
+          title={k.label()}
+          aria-label={k.label()}
+          onClick={() => nav.go({ page: "library", filter: k.filter })}
+        >
+          {k.icon}
+        </button>
+      ))}
+      <button className="side-new" aria-label={t("Create playlist")} title={t("Create playlist (Ctrl N)")} onClick={() => newPlaylist()}>
+        <PlusIcon size={18} />
+      </button>
+    </div>
   );
 }
 

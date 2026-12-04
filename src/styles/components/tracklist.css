@@ -2,11 +2,18 @@
 
 /* Measures from the Figma "Faixa": 48px rows 2px apart, 10px corners, a 22px number column,
    36px covers, 14px between columns. The last column holds the heart, the duration and •••. */
+/* The list is one floating card (layout spec, 04/12/26): a page puts it as is, never inside
+   another .kit-card. */
 .tracklist {
   --cols: 22px minmax(200px, 4fr) minmax(120px, 3fr) 112px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: 8px;
+  border-radius: var(--kit-r-card);
+  border: 1px solid var(--line);
+  background: var(--kit-panel-bg, var(--surface-2));
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
 }
 
 .tracklist.no-album {
@@ -42,7 +49,7 @@
   height: 48px;
   padding: 0 14px 0 12px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 12px;
   color: var(--muted);
 }
 
@@ -259,6 +266,34 @@
 
   .tracklist .track-album,
   .tracklist .track-added {
+    display: none;
+  }
+}
+
+/* By the list's own width, not the window's: with Your Library and the queue both open the page
+   column is narrow at any window size. The date added goes first, then the album (or the plays,
+   which carry the album's class). */
+.tracklist {
+  container: tracklist / inline-size;
+}
+
+@container tracklist (max-width: 700px) {
+  .tracklist.with-added .track-row {
+    --cols: 22px minmax(0, 4fr) minmax(0, 3fr) 112px;
+  }
+
+  .tracklist .track-added {
+    display: none;
+  }
+}
+
+/* Narrower still (an artist's popular songs beside its pick): the album, or the plays, go too. */
+@container tracklist (max-width: 540px) {
+  .tracklist:not(.no-album) .track-row {
+    --cols: 22px minmax(0, 1fr) 112px;
+  }
+
+  .tracklist .track-album {
     display: none;
   }
 }

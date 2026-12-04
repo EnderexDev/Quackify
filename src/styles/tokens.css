@@ -32,7 +32,8 @@
   --r-md: 14px;
   --r-lg: 22px;
   --r-pill: 999px;
-  --gap: 8px;
+  /* The space between the floating panels: the kit's (layout spec, 04/12/26). */
+  --gap: var(--kit-gap);
   --blur: blur(24px) saturate(140%);
   --blur-popup: blur(30px) saturate(140%);
   --shadow-cover: 0 6px 18px rgba(0, 0, 0, 0.35);
@@ -51,6 +52,11 @@
   --hover: var(--surface-3);
   --popup: var(--glass-strong);
   --radius: var(--r-md);
+
+  /* The kit's floating panels and cards (kit.css): this app's glass. One line to drop the blur
+     if the cards over the moving aura ever cost frames. */
+  --kit-panel-bg: var(--glass);
+  --kit-blur: var(--blur);
 }
 
 :root[data-theme="light"] {

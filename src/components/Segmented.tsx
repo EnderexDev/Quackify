@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-/** A row of choices with a glass pill that slides to the one picked (top bar tabs, Settings).
+/** A row of choices with a glass pill that slides to the one picked (the queue, Settings, a page's views):
+ * the kit's segmented control (.kit-seg) with its sliding pill.
  * A label can be an icon; then `title` names it. */
 export function Segmented<T extends string>({
   options,
@@ -32,8 +33,8 @@ export function Segmented<T extends string>({
   }, [value, options.length]);
 
   return (
-    <div ref={row} className={`segmented ${className}`} role="tablist" aria-label={label}>
-      {pill && <span className="seg-pill" style={{ transform: `translateX(${pill.x}px)`, width: pill.w }} />}
+    <div ref={row} className={`segmented kit-seg ${className}`} role="tablist" aria-label={label}>
+      {pill && <span className="seg-pill kit-seg-pill" style={{ transform: `translateX(${pill.x}px)`, width: pill.w }} />}
       {options.map((o) => (
         <button
           key={o.id}
@@ -41,7 +42,7 @@ export function Segmented<T extends string>({
           aria-selected={value === o.id}
           aria-label={o.title}
           title={o.title}
-          className={`seg-btn ${value === o.id ? "on" : ""}`}
+          className={`seg-btn kit-seg-btn ${value === o.id ? "on" : ""}`}
           onClick={() => onChange(o.id)}
         >
           {o.label}

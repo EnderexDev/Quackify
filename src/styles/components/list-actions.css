@@ -9,11 +9,13 @@
   bottom: -4px;
 }
 
+/* Shrinks with a narrow page column (Your Library and the queue open): the search gives way. */
 .list-tools {
   margin-left: auto;
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
 }
 
 .list-search {
@@ -25,9 +27,12 @@
   border-radius: var(--r-pill);
   background: var(--surface-2);
   color: var(--muted);
+  min-width: 0;
 }
 
 .list-search input {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 150px;
   font-size: 13px;
   background: none;

@@ -1,28 +1,30 @@
 /* Queue: tabs, groups by where each song comes from, remove, drag (Figma "Fila (painel)") */
 
+/* The queue's own floating panel (kit-panel): its title and close, then Queue | History as pills. */
+.queue {
+  overflow: hidden;
+}
+
 .queue .queue-head {
   gap: 10px;
-  padding: 14px 12px 8px 16px;
+  padding: 16px 12px 8px 18px;
 }
 
 .queue .queue-head h2 {
-  font-size: 16px;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .queue-tabs {
-  margin-right: auto;
-  padding: 3px;
-}
-
-.queue-tabs .seg-pill {
-  top: 3px;
-  bottom: 3px;
+  display: flex;
+  flex: none;
+  margin: 0 12px 6px;
 }
 
 .queue-tabs .seg-btn {
+  flex: 1;
   padding: 5px 12px;
-  font-size: 13px;
+  font-size: 12.5px;
 }
 
 .queue-close {

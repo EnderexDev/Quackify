@@ -61,12 +61,24 @@
 }
 
 /* The side cards take about a quarter of the width, so a wide window fills instead of
-   leaving an empty half. */
+   leaving an empty half. When the page column is too narrow for both (Your Library and the queue
+   open), the side cards go under the popular songs, by the column's width, not the window's. */
 .artist-overview.with-side {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 27%, 520px);
+  display: flex;
+  flex-wrap: wrap;
   gap: 24px;
-  align-items: start;
+  align-items: flex-start;
+}
+
+.artist-overview.with-side > :first-child {
+  flex: 3 1 420px;
+  min-width: 0;
+}
+
+.artist-overview.with-side > .artist-side {
+  flex: 1 1 27%;
+  min-width: min(300px, 100%);
+  max-width: 520px;
 }
 
 .artist-overview .artist-popular {
@@ -146,8 +158,9 @@
 
 /* Below 1100px the side cards go under the popular songs. */
 @media (max-width: 1099px) {
-  .artist-overview.with-side {
-    grid-template-columns: minmax(0, 1fr);
+  .artist-overview.with-side > .artist-side {
+    flex-basis: 100%;
+    max-width: none;
   }
 
   .artist-side {
