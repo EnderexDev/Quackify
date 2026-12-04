@@ -33,7 +33,7 @@ still is that app (same exe, same start time).
 Usage (build the Dev exe first: npx tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json):
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\window-test.ps1 `
     -Exe <any worktree>\src-tauri\target\debug\quackify.exe [-Port 9333] [-Out <folder>]
-    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout] [-SkipExtras]
+    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout,home] [-SkipExtras]
     [-WaitMinutes 20] [-EndLeftover]
   powershell ... -CloseToTrayOff [-SettingsFile "$env:APPDATA\dev.enderex.quackify.dev\settings.json"]
     (the settings file is kept byte for byte, changed for the run, written back and compared by hash)
@@ -69,7 +69,8 @@ param(
   # The Tauri label of the window under test.
   [string]$WindowLabel = "main",
   # "layout": the main window's layout (LayoutRun), apart from the title bar checks.
-  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout"),
+  # "home": the Home page over a faked local history (HomeRun).
+  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "home"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
   [string]$SettingsFile = "$env:APPDATA\dev.enderex.quackify.dev\settings.json",
@@ -239,8 +240,8 @@ try {
   # The IPC recorder: every invoke the page makes goes through fetch to ipc.localhost (Tauri 2 on
   # Windows). It logs each command in window.__qtCalls (its body in __qtBodies), answers the ones in
   # cfg.block with null without sending them, answers cfg.fake[cmd] in place of the app
-  # ("__pending__" never answers), and answers localStorage.getItem for the keys in cfg.storage
-  # (nothing is written to storage).
+  # ("__pending__" never answers), answers localStorage.getItem for the keys in cfg.storage
+  # (nothing is written to storage), and keeps the writes of the keys in cfg.memory in the page.
   $script:recorder = @'
 (() => {
   const cfg = (window.__qtCfg = __CFG__);
@@ -261,10 +262,25 @@ try {
     }
     return realFetch(input, init);
   };
+  // cfg.memory: keys whose writes stay in this page's memory (window.__qtMem), never in the
+  // profile: a faked history or layout the app would otherwise save over the real one.
+  const memKeys = cfg.memory || [];
+  const mem = (window.__qtMem = new Map());
   const getItem = Storage.prototype.getItem;
+  const setItem = Storage.prototype.setItem;
+  const removeItem = Storage.prototype.removeItem;
   Storage.prototype.getItem = function (k) {
+    if (this === window.localStorage && memKeys.includes(k) && mem.has(k)) return mem.get(k);
     if (this === window.localStorage && has(cfg.storage, k)) return cfg.storage[k];
     return getItem.call(this, k);
+  };
+  Storage.prototype.setItem = function (k, v) {
+    if (this === window.localStorage && memKeys.includes(k)) return void mem.set(k, String(v));
+    return setItem.call(this, k, v);
+  };
+  Storage.prototype.removeItem = function (k) {
+    if (this === window.localStorage && memKeys.includes(k)) return void mem.set(k, null);
+    return removeItem.call(this, k);
   };
 })();
 '@
@@ -973,6 +989,290 @@ JSON.stringify((() => {
     Check "layout" "profile storage restored" ($now.panel -eq $script:keptStorage.panel -and $now.sidebarCollapsed -eq $script:keptStorage.sidebarCollapsed) "panel=$($now.panel) sidebarCollapsed=$($now.sidebarCollapsed) (before: panel=$($script:keptStorage.panel) sidebarCollapsed=$($script:keptStorage.sidebarCollapsed))"
   }
 
+  # ---- Home: the big title, Customize home as a pill, the highlight row (Continue listening,
+  # Listened today, This week) over a faked local history, and the rows under it. The history,
+  # the layout and the panels are written to the page's memory only (cfg.memory), and every play
+  # command is held back: nothing plays on the account and the profile's own history is unchanged.
+
+  $HOME_MEM = @("listening", "homeLayout", "panel", "sidebarCollapsed")
+  $HOME_BLOCK = @("spotify_play_context", "spotify_play_tracks", "spotify_resume", "spotify_pause")
+  $HOME_SPOT_TRACK = "spotify:track:4uLU6hMCjMI75M1A2tKUQC"
+
+  function Ms([datetime]$d) { [DateTimeOffset]::new($d).ToUnixTimeMilliseconds() }
+  function Sess([datetime]$a, [datetime]$b) { [ordered]@{ c = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"; t = (Ms $a); end = (Ms $b); ms = (Ms $b) - (Ms $a) } }
+
+  # What was heard on the local day starting at $from, up to $now: the same rule as the app
+  # (listening.ts heardOnDays), written again here so the page's numbers are checked against it.
+  function Heard($sessions, [datetime]$from, [datetime]$now) {
+    $f = Ms $from; $to = [Math]::Min((Ms $from.AddDays(1)), (Ms $now)); $sum = 0.0
+    foreach ($s in $sessions) {
+      $span = $s.end - $s.t; $over = [Math]::Min($s.end, $to) - [Math]::Max($s.t, $f)
+      if ($span -gt 0 -and $over -gt 0) { $sum += $s.ms * $over / $span }
+    }
+    $sum
+  }
+
+  # One case: its sessions, spots, and what the page should show.
+  function HomeCase([string]$kind) {
+    $now = Get-Date; $today = $now.Date
+    $sessions = @()
+    switch ($kind) {
+      "full" {
+        $mins = [Math]::Min(45, [Math]::Floor(($now - $today).TotalMinutes) - 3)
+        if ($mins -ge 2) { $sessions += Sess $today.AddMinutes(1) $today.AddMinutes(1 + $mins) }
+        $sessions += Sess $today.AddDays(-1).AddHours(20) $today.AddDays(-1).AddHours(21.5)
+        # Across midnight, from the day before yesterday into yesterday.
+        $sessions += Sess $today.AddDays(-2).AddHours(23.5) $today.AddDays(-1).AddHours(0.5)
+        # Every other day of this week before those, more each day; and one of last week.
+        $back = (([int]$today.DayOfWeek) + 6) % 7
+        for ($i = 0; $i -lt $back - 2; $i++) { $d = $today.AddDays($i - $back); $sessions += Sess $d.AddHours(10) $d.AddHours(10).AddMinutes(150 - 20 * $i) }
+        $sessions += Sess $today.AddDays(-10).AddHours(9) $today.AddDays(-10).AddHours(12)
+      }
+      "today" {
+        $mins = [Math]::Min(80, [Math]::Floor(($now - $today).TotalMinutes) - 3)
+        if ($mins -ge 2) { $sessions += Sess $today.AddMinutes(1) $today.AddMinutes(1 + $mins) }
+      }
+      "old" { $sessions += Sess $today.AddDays(-20).AddHours(14) $today.AddDays(-20).AddHours(15) }
+      "empty" { }
+    }
+    $spots = @{}
+    if ($kind -ne "empty") {
+      $spots["spotify:collection:tracks"] = [ordered]@{ track = $HOME_SPOT_TRACK; index = 3; pos = 60000; dur = 200000; shuffle = $false; at = (Ms $now.AddHours(-1)) }
+    }
+    $log = [ordered]@{ sessions = @($sessions); spots = $spots }
+    # Expected numbers, by the rule above.
+    $back = (([int]$today.DayOfWeek) + 6) % 7
+    $week = @(0..6 | % { [Math]::Floor((Heard $sessions $today.AddDays($_ - $back) $now) / 60000) })
+    $weekMs = @(0..6 | % { Heard $sessions $today.AddDays($_ - $back) $now })
+    $top = -1; $most = 0
+    for ($i = 0; $i -lt 7; $i++) { if ($weekMs[$i] -gt $most) { $top = $i; $most = $weekMs[$i] } }
+    $todayMs = Heard $sessions $today $now
+    $yMs = Heard $sessions $today.AddDays(-1) $now
+    $pct = $null
+    if ($yMs -gt 0 -and $todayMs -ge 60000) { $pct = [int][Math]::Floor(100 * ($todayMs - $yMs) / $yMs + 0.5) }
+    $min = [Math]::Floor($todayMs / 60000)
+    $todayText = if ($min -ge 60) { "$([Math]::Floor($min / 60))h$($min % 60)min" } elseif ($min -ge 1) { "${min}min" } else { $null }
+    $pt = [Globalization.CultureInfo]::GetCultureInfo("pt-BR").DateTimeFormat
+    $topName = if ($top -ge 0) { $n = $pt.GetDayName($today.AddDays($top - $back).DayOfWeek); $n.Substring(0, 1).ToUpper() + $n.Substring(1) } else { $null }
+    @{
+      json = ($log | ConvertTo-Json -Compress -Depth 6); has = $sessions.Count -gt 0
+      todayText = $todayText; pct = $pct; week = $week; top = $top; topIsToday = ($top -eq $back); topName = $topName
+    }
+  }
+
+  function HomeCfg($case, [hashtable]$extra = @{}) {
+    $storage = @{ lang = "pt"; listening = $case.json; homeLayout = $null; sidebarCollapsed = "1"; panel = $null }
+    foreach ($k in $extra.Keys) { $storage[$k] = $extra[$k] }
+    @{ block = ($BLOCK_DRAG + $WINDOW_CMDS + $HOME_BLOCK); fake = @{}; storage = $storage; memory = $HOME_MEM }
+  }
+
+  # The Home page as it is now: the pieces the brief names, their rects, colours and overflow.
+  $script:homeGeo = @'
+(() => {
+  const q = (s) => document.querySelector(s);
+  const toRgb = (h) => /^#[0-9a-f]{6}$/i.test(h) ? 'rgb(' + parseInt(h.slice(1, 3), 16) + ', ' + parseInt(h.slice(3, 5), 16) + ', ' + parseInt(h.slice(5, 7), 16) + ')' : h;
+  const root = getComputedStyle(document.documentElement);
+  const cs = (s, p) => { const e = q(s); return e ? getComputedStyle(e)[p] : null; };
+  const txt = (s) => { const e = q(s); return e ? e.innerText.replace(/\s+/g, ' ').trim() : null; };
+  const cards = [...document.querySelectorAll('.home-highlight-grid > *')];
+  const rects = cards.map((c) => c.getBoundingClientRect());
+  const hits = [];
+  for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+    const a = rects[i], b = rects[j];
+    if (a.right > b.left + 0.5 && a.left < b.right - 0.5 && a.bottom > b.top + 0.5 && a.top < b.bottom - 0.5) hits.push(cards[i].className + ' / ' + cards[j].className);
+  }
+  const spill = [];
+  cards.forEach((c, i) => {
+    const cb = rects[i];
+    for (const e of c.querySelectorAll('*')) {
+      const b = e.getBoundingClientRect();
+      if (b.width && (b.right > cb.right + 0.5 || b.left < cb.left - 0.5 || b.bottom > cb.bottom + 0.5)) { spill.push(e.className || e.tagName); break; }
+    }
+  });
+  const head = q('.home-head'), pill = q('.home-customize-btn'), title = q('.home-title');
+  const hb = head && head.getBoundingClientRect(), pb = pill && pill.getBoundingClientRect(), tb = title && title.getBoundingClientRect();
+  const hl = q('.home-highlight');
+  const page = q('.main .home');
+  return {
+    w: innerWidth,
+    title: txt('.home-title'), dim: txt('.home-title .kit-dim'), dimColor: cs('.home-title .kit-dim', 'color'), titleColor: cs('.home-title', 'color'),
+    titleFont: cs('.home-title', 'fontSize') + '/' + cs('.home-title', 'fontWeight'),
+    pill: pill ? { cls: pill.className, right: Math.round(pb.right), headRight: Math.round(hb.right), mid: Math.round((pb.top + pb.bottom) / 2), titleTop: Math.round(tb.top), titleBottom: Math.round(tb.bottom), h: Math.round(pb.height) } : null,
+    filterPills: document.querySelectorAll('.home .kit-pill').length,
+    hl: !!hl, hlFirst: !!hl && (() => { const kids = [...page.children].filter((e) => !e.classList.contains('home-head')); return kids[0] === hl; })(),
+    cols: cs('.home-highlight-grid', 'gridTemplateColumns'),
+    hero: txt('.home-hero-title'), heroLabel: txt('.home-hero-label'), heroSub: txt('.home-hero-sub'),
+    tile: txt('.continue-tile .continue-title'), tileSub: txt('.continue-tile .continue-sub'), tiles: document.querySelectorAll('.continue-tile').length,
+    today: q('.home-today .kit-stat-value') ? q('.home-today .kit-stat-value').innerText.replace(/\s+/g, '') : null,
+    todayLabel: txt('.home-today .kit-stat-label'), todayEmpty: txt('.home-today .home-stat-empty'),
+    statFont: cs('.home-today .kit-stat-value', 'fontWeight'), statSize: cs('.home-today .kit-stat-value', 'fontSize'),
+    chip: txt('.home-stat-chip'),
+    bars: [...document.querySelectorAll('.home-week i')].map((i) => i.className + ':' + Math.round(i.getBoundingClientRect().height)),
+    topBg: cs('.home-week i.top', 'backgroundColor'), weekLine: txt('.home-week-line'), weekEmpty: txt('.home-week-card .home-stat-empty'),
+    playBg: cs('.home-hero-play', 'backgroundColor'),
+    accent: toRgb(root.getPropertyValue('--accent').trim()), text: toRgb(root.getPropertyValue('--text').trim()),
+    corner: document.querySelectorAll('.home-highlight .kit-corner-btn').length,
+    hits, spill,
+    mainOverflow: q('.main').scrollWidth - q('.main').clientWidth,
+    rows: [...page.children].map((e) => (e.querySelector('h2') ? e.querySelector('h2').innerText.split('\n')[0] : e.className.split(' ')[0])).slice(0, 8),
+  };
+})()
+'@
+  function HomeGeo { Eval "JSON.stringify($script:homeGeo)" | ConvertFrom-Json }
+  function OpenHome { Click (RailJs $RAIL.home); WaitFor "!!document.querySelector('.home-title')" 20 | Out-Null; Start-Sleep -Milliseconds 1500 }
+
+  # The checks every case shares: the head, the row's pieces against $c, no overlap or overflow.
+  function CheckHome([string]$tag, $c, [bool]$wantHero) {
+    $g = HomeGeo
+    Check "home" "$tag big title, name dim" ($g.title -and $g.dim -and $g.titleFont -eq "34px/600" -and $g.dimColor -ne $g.titleColor) "'$($g.title)', dim '$($g.dim)' $($g.dimColor) vs $($g.titleColor), $($g.titleFont)"
+    Check "home" "$tag customize pill on the right" ($g.pill -and $g.pill.cls -match "kit-pill" -and [Math]::Abs($g.pill.right - $g.pill.headRight) -le 1 -and $g.pill.h -eq 30 -and $g.filterPills -eq 1) "$(if ($g.pill) { "right $($g.pill.right) of $($g.pill.headRight), height $($g.pill.h), pills on Home $($g.filterPills)" } else { 'missing' })"
+    Check "home" "$tag no corner buttons" ($g.corner -eq 0) "$($g.corner)"
+    $wantRow = $wantHero -or $c.has
+    Check "home" "$tag highlight row" ($g.hl -eq $wantRow -and (-not $wantRow -or $g.hlFirst)) "shown=$($g.hl) first=$($g.hlFirst), rows: $($g.rows -join ' | ')"
+    $script:lastHome = $g
+    if (-not $g.hl) { return }
+    Check "home" "$tag no overlap, nothing spills" ($g.hits.Count -eq 0 -and $g.spill.Count -eq 0 -and $g.mainOverflow -le 0) "hits: $($g.hits -join ', '); spill: $($g.spill -join ', '); main overflow $($g.mainOverflow); columns $($g.cols)"
+    if ($wantHero) {
+      Check "home" "$tag continue listening card" ($g.heroLabel -eq "Continuar ouvindo" -and $g.hero -and $g.hero -eq $g.tile -and $g.heroSub -eq $g.tileSub -and $g.playBg -eq $g.accent) "'$($g.heroLabel)': '$($g.hero)' / '$($g.heroSub)'; Continue's first tile '$($g.tile)' / '$($g.tileSub)'; play $($g.playBg) (accent $($g.accent))"
+    }
+    if ($c.has) {
+      $todayOk = if ($c.todayText) { $g.today -eq $c.todayText -and $g.statFont -eq "300" } else { [bool]$g.todayEmpty -and -not $g.today }
+      Check "home" "$tag listened today" ($todayOk -and $g.todayLabel -eq "Ouvido hoje no Quackify") "label '$($g.todayLabel)', shows '$($g.today)$($g.todayEmpty)' weight $($g.statFont) size $($g.statSize), expected '$($c.todayText)'"
+      $chipOk = if ($null -ne $c.pct) { $g.chip -and $g.chip.Contains("$([Math]::Abs($c.pct))%") -and $g.chip -match $(if ($c.pct -lt 0) { "menos" } elseif ($c.pct -gt 0) { "mais" } else { "Igual" }) } else { -not $g.chip }
+      Check "home" "$tag yesterday comparison" $chipOk "chip '$($g.chip)', expected $(if ($null -ne $c.pct) { "$($c.pct)%" } else { 'none' })"
+      if ($c.top -ge 0) {
+        $topAt = @(0..($g.bars.Count - 1) | ? { $g.bars[$_] -match "top" })
+        $lineOk = if ($c.topIsToday) { $g.weekLine -match "^Hoje" } else { $g.weekLine -and $g.weekLine.StartsWith($c.topName) }
+        Check "home" "$tag this week" ($g.bars.Count -eq 7 -and $topAt.Count -eq 1 -and $topAt[0] -eq $c.top -and $lineOk -and $g.topBg -eq $g.text -and $g.topBg -ne $g.accent) "bars $($g.bars -join ' '), top at $($topAt -join ',') (expected $($c.top), minutes $($c.week -join ',')), line '$($g.weekLine)' (expected $($c.topName)), top bar $($g.topBg) (text $($g.text))"
+      } else {
+        Check "home" "$tag this week empty" ($g.bars.Count -eq 0 -and $g.weekEmpty) "'$($g.weekEmpty)'"
+      }
+    }
+  }
+
+  function HomeShots([string]$name) { foreach ($theme in "dark", "light") { SetTheme $theme; Eval "document.querySelector('.main').scrollTop = 0" | Out-Null; Shot "home-$name-$theme" }; SetTheme "dark" }
+
+  function HomeRun {
+    "--- home"
+    $sig = "JSON.stringify({ listening: (() => { const s = localStorage.listening ?? ''; let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return s.length + ':' + h; })(), homeLayout: localStorage.homeLayout ?? null, panel: localStorage.panel ?? null, sidebarCollapsed: localStorage.sidebarCollapsed ?? null })"
+    $before = Eval $sig
+    "  profile storage before: $before"
+
+    # A full week, 1280x800, the library collapsed and the queue closed: the widest page column.
+    $full = HomeCase "full"
+    SetSize 1280 800
+    Reload (HomeCfg $full) ".rail"
+    OpenHome
+    CheckHome "full 1280" $full $true
+    HomeShots "full-1280"
+
+    # The play of the wide card resumes exactly as Continue's tile of the same thing does (held back).
+    $p = Eval @"
+(async () => {
+  const n = __qtCalls.length;
+  document.querySelector('.home-hero-play').click();
+  await new Promise((r) => setTimeout(r, 300));
+  const hero = __qtCalls.slice(n).map((c, i) => c + ' ' + __qtBodies[n + i]).filter((c) => /spotify_(play|pause|resume)/.test(c));
+  const title = document.querySelector('.home-hero-title').innerText;
+  const tile = [...document.querySelectorAll('.continue-tile')].find((t) => t.querySelector('.continue-title').innerText === title);
+  const m = __qtCalls.length;
+  if (tile) tile.querySelector('.play-button').click();
+  await new Promise((r) => setTimeout(r, 300));
+  const fromTile = __qtCalls.slice(m).map((c, i) => c + ' ' + __qtBodies[m + i]).filter((c) => /spotify_(play|pause|resume)/.test(c));
+  return JSON.stringify({ hero, tile: fromTile });
+})()
+"@ | ConvertFrom-Json
+    $h = "$($p.hero)"
+    Check "home" "hero play resumes like its tile" ($p.hero.Count -eq 1 -and $h -eq "$($p.tile)" -and (($h -match "spotify_play_context" -and $h -match "collection:tracks" -and $h.Contains($HOME_SPOT_TRACK) -and $h -match '"positionMs":60000') -or $h -match "spotify_(pause|resume)")) "hero: $h; tile: $($p.tile)"
+    # A click on the wide card opens what it shows.
+    Click "document.querySelector('.home-hero-title').click()"
+    $crumb = Eval "document.querySelector('.topbar-crumb').innerText.replace(/\s+/g, ' ')"
+    Check "home" "hero click opens its page" ($crumb -notmatch "In.cio$" -and -not [bool](Eval "!!document.querySelector('.home-title')")) "crumb '$crumb'"
+    OpenHome
+
+    # Customize home: the highlight row is listed, hides and comes back (written to memory only).
+    Click "document.querySelector('.home-customize-btn').click()"
+    $rowSel = "[...document.querySelectorAll('.customize-row')].find((r) => r.querySelector('.customize-title').innerText === 'Destaque')"
+    $listed = [bool](Eval "!!($rowSel)")
+    $pillOn = Eval "getComputedStyle(document.querySelector('.home-customize-btn')).backgroundColor"
+    Shot "home-customize-1280-dark"
+    Click "($rowSel).querySelector('.toggle').click()"
+    $hidden = Eval "JSON.stringify({ row: !!document.querySelector('.home-highlight'), stored: window.__qtMem.get('homeLayout') ?? null, off: ($rowSel).classList.contains('off') })" | ConvertFrom-Json
+    Click "($rowSel).querySelector('.toggle').click()"
+    $shownAgain = [bool](Eval "!!document.querySelector('.home-highlight')")
+    Click $script:escKey
+    $closed = -not [bool](Eval "!!document.querySelector('.customize')")
+    Check "home" "customize lists, hides and shows the highlight" ($listed -and -not $hidden.row -and $hidden.off -and $hidden.stored -match '"hidden":\["highlight"\]' -and $shownAgain -and $closed) "listed=$listed, hidden: row=$($hidden.row) off=$($hidden.off) stored=$($hidden.stored); back=$shownAgain; Escape closed=$closed; open pill $pillOn"
+
+    # The rows under it keep their order and their actions: a card opens its page, Show all opens its list.
+    $g = HomeGeo
+    "  rows: $($g.rows -join ' | ')"
+    $card = Eval "(async () => { const c = document.querySelector('.main .shelf .card'); if (!c) return 'none'; c.click(); await new Promise((r) => setTimeout(r, 1200)); return document.querySelector('.topbar-crumb').innerText.replace(/\s+/g, ' '); })()"
+    Check "home" "a shelf card opens its page" ($card -ne "none" -and $card -notmatch "In.cio$") "crumb '$card'"
+    OpenHome
+    $all = Eval "(async () => { const b = document.querySelector('.main .show-all'); if (!b) return 'none'; b.click(); await new Promise((r) => setTimeout(r, 1200)); return document.querySelector('.topbar-crumb').innerText.replace(/\s+/g, ' '); })()"
+    Check "home" "Show all opens its list" ($all -eq "none" -or $all -notmatch "In.cio$") "crumb '$all'"
+    OpenHome
+
+    # 1280 with the library and the queue docked: the narrowest page column at this size.
+    Reload (HomeCfg $full @{ sidebarCollapsed = "0"; panel = "queue" }) ".rail"
+    OpenHome
+    CheckHome "full 1280 narrow" $full $true
+    HomeShots "full-1280-narrow"
+
+    # Today only: no comparison, today is the top day.
+    $c = HomeCase "today"
+    Reload (HomeCfg $c) ".rail"
+    OpenHome
+    CheckHome "today-only 1280" $c $true
+    HomeShots "today-only-1280"
+
+    # A history with nothing this week: no zeros, the empty lines.
+    $c = HomeCase "old"
+    Reload (HomeCfg $c) ".rail"
+    OpenHome
+    CheckHome "old-history 1280" $c $true
+    HomeShots "old-history-1280"
+
+    # No history and nothing left halfway here: the row is not there, unless the account's
+    # podcasts have an episode left halfway (Continue's other source), which this run cannot clear.
+    $c = HomeCase "empty"
+    Reload (HomeCfg $c) ".rail"
+    OpenHome
+    $tiles = [int](Eval "document.querySelectorAll('.continue-tile').length")
+    if ($tiles -eq 0) {
+      CheckHome "empty 1280" $c $false
+    } else {
+      "  empty log: the account has $tiles episode(s) left halfway, so Continue is not empty; the row shows the wide card only"
+      CheckHome "empty 1280" $c $true
+      $g = $script:lastHome
+      Check "home" "empty 1280 no number cards" (-not $g.today -and -not $g.todayEmpty -and $g.bars.Count -eq 0) "today '$($g.today)$($g.todayEmpty)', bars $($g.bars.Count)"
+    }
+    HomeShots "empty-1280"
+
+    # 960x620: the full week again, both layouts of the queue.
+    SetSize 960 620
+    Reload (HomeCfg $full) ".rail"
+    OpenHome
+    CheckHome "full 960" $full $true
+    HomeShots "full-960"
+    Click $script:queueBtn
+    CheckHome "full 960 queue over" $full $true
+    HomeShots "full-960-queue"
+    Click $script:escKey
+    $c = HomeCase "today"
+    Reload (HomeCfg $c) ".rail"
+    OpenHome
+    CheckHome "today-only 960" $c $true
+    HomeShots "today-only-960"
+    SetSize 1280 800
+
+    # The profile's own values, untouched (read as properties, past the recorder).
+    Reload @{ block = ($BLOCK_DRAG + $WINDOW_CMDS + $HOME_BLOCK); fake = @{}; storage = @{ lang = "pt" }; memory = $HOME_MEM } ".rail"
+    $after = Eval $sig
+    Check "home" "profile storage untouched" ($after -eq $before) "before $before, after $after"
+  }
+
   # ---------------------------------------------------------------- run ----
 
   if ($CloseToTrayOff) {
@@ -1000,6 +1300,7 @@ JSON.stringify((() => {
     Launch; Connect
     foreach ($name in $Screens) { if ($name -and $SURFACES.Contains($name)) { RunSurface $name } }
     if ($Screens -contains "layout") { LayoutRun }
+    if ($Screens -contains "home") { HomeRun }
     if (-not $SkipExtras) { ShellExtras }
   }
 } finally {

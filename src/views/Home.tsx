@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { kindOf } from "../api/normalize";
 import { locale, t } from "../i18n";
 import { artist, collection, getHome, library, play, show, showEpisodes } from "../api/spotify";
@@ -12,6 +12,7 @@ import { PlayButton } from "../components/PlayButton";
 import { Toggle } from "../components/Toggle";
 import {
   arrange,
+  HIGHLIGHT_ID,
   LIBRARY_ROWS,
   libraryRowId,
   resetHomeLayout,
@@ -28,7 +29,10 @@ import {
   FOR_NOW_MIN,
   forNow,
   historyReady,
+  dayStart,
   leftHalfway,
+  listened,
+  type Listened,
   useListening,
   type Log,
   type Spot,
@@ -44,6 +48,7 @@ import { Failed, Loading } from "./common";
 /** A row of Home: For now, Continue, the shortcuts, one of Spotify's sections, or a row of the
  * user's library. */
 type Row =
+  | { id: string; title: string; type: "highlight" }
   | { id: string; title: string; type: "forNow" }
   | { id: string; title: string; type: "shortcuts" }
   | { id: string; title: string; type: "spotify"; section: Section }
@@ -51,15 +56,21 @@ type Row =
   | { id: string; title: string; type: "continue" }
   | { id: string; title: string; type: "library"; filter: (typeof LIBRARY_ROWS)[number]["filter"] };
 
-/** Spotify's greeting comes in English here: shown in the language of the app, its name apart. */
-const greet = (raw: string, name: string) =>
-  raw === "Good morning"
-    ? name ? t("Good morning, {name}", { name }) : t("Good morning")
-    : raw === "Good afternoon"
-      ? name ? t("Good afternoon, {name}", { name }) : t("Good afternoon")
-      : raw === "Good evening"
-        ? name ? t("Good evening, {name}", { name }) : t("Good evening")
-        : name ? `${raw}, ${name}` : raw;
+/** Spotify's greeting comes in English here: shown in the language of the app, with the name
+ * dimmed (the big title's dim part: "Good evening, <dim>Bruno</dim>"). */
+function greet(raw: string, name: string): ReactNode {
+  if (!name) return raw === "Good morning" ? t("Good morning") : raw === "Good afternoon" ? t("Good afternoon") : raw === "Good evening" ? t("Good evening") : raw;
+  // The template in the language shown, cut at {name}, so each language keeps its own order.
+  const tpl = raw === "Good morning" ? t("Good morning, {name}") : raw === "Good afternoon" ? t("Good afternoon, {name}") : raw === "Good evening" ? t("Good evening, {name}") : `${raw}, {name}`;
+  const [before, after = ""] = tpl.split("{name}");
+  return (
+    <>
+      {before}
+      <span className="kit-dim">{name}</span>
+      {after}
+    </>
+  );
+}
 
 /** Why For now shows these: the kind of day and the part of it, written whole for each. */
 const forNowWhy = (weekend: boolean, part: DayPart) =>
@@ -110,7 +121,11 @@ export function Home({ name }: { name: string }) {
   // Read once an hour, not on each song: the panel does not reshuffle under the mouse.
   const forNowUris = useMemo(() => (historyReady(log, slot) ? forNow(log, slot) : []), [slot]); // eslint-disable-line react-hooks/exhaustive-deps
   const forNowCards = useContextCards(forNowUris);
-  const continuing = useContinuing(!layout.hidden.includes(CONTINUE_ID), log);
+  const showHighlight = !layout.hidden.includes(HIGHLIGHT_ID);
+  // Continue's first item is the highlight's wide card too: read while either row shows.
+  const continuing = useContinuing(!layout.hidden.includes(CONTINUE_ID) || showHighlight, log);
+  // The sums move with the history (each player event) and with the hour (a new day).
+  const heard = useMemo(() => listened(log, Date.now()), [log, slot]); // eslint-disable-line react-hooks/exhaustive-deps
   const [editing, setEditing] = useState(false);
   if (error) return <Failed error={error} onRetry={retry} />;
   if (loading || !data) return <Loading />;
@@ -123,6 +138,8 @@ export function Home({ name }: { name: string }) {
   const hasForNow = forNowUris.filter((u) => forNowCards.get(u) !== null).length >= FOR_NOW_MIN;
 
   const rows: Row[] = [
+    // With nothing to continue and no history, it is not there at all; a hidden one stays listed.
+    ...(continuing.length || heard || !showHighlight ? [{ id: HIGHLIGHT_ID, title: t("Highlights"), type: "highlight" as const }] : []),
     ...(hasForNow ? [{ id: FOR_NOW_ID, title: t("For now"), type: "forNow" as const }] : []),
     // A hidden Continue reads nothing, but stays listed so Customize can bring it back.
     ...(continuing.length || layout.hidden.includes(CONTINUE_ID) ? [{ id: CONTINUE_ID, title: t("Continue"), type: "continue" as const }] : []),
@@ -136,32 +153,39 @@ export function Home({ name }: { name: string }) {
       filter: f,
     })),
   ];
-  const arranged = arrange(rows, layout);
+  const arranged = arrange(rows, layout, [HIGHLIGHT_ID]);
+  const shown = arranged.filter((r) => !layout.hidden.includes(r.id));
   const firstName = name.split(" ")[0];
+  // The first weeks' grid of shortcuts sits on top, under the highlight when that leads.
+  const grid = !hasForNow && shortcuts.length > 0 && (
+    <div className="shortcuts">
+      {shortcuts.map((c) => (
+        <Shortcut key={c.uri} card={c} />
+      ))}
+    </div>
+  );
+  const gridUnderHighlight = shown[0]?.type === "highlight";
 
   return (
     <div className="page home">
       <div className="home-head">
-        <h1 className="greeting">{greet(data.greeting, firstName)}</h1>
+        <h1 className="kit-title home-title">{greet(data.greeting, firstName)}</h1>
         <div className="home-customize">
-          <button className={`pill-button ${editing ? "on" : ""}`} onClick={() => setEditing((v) => !v)} aria-expanded={editing}>
+          <button className={`kit-pill home-customize-btn ${editing ? "on" : ""}`} onClick={() => setEditing((v) => !v)} aria-expanded={editing}>
             <EditIcon size={14} />
             {t("Customize home")}
           </button>
           {editing && <Customize rows={arranged} layout={layout} onClose={() => setEditing(false)} />}
         </div>
       </div>
-      {!hasForNow && shortcuts.length > 0 && (
-        <div className="shortcuts">
-          {shortcuts.map((c) => (
-            <Shortcut key={c.uri} card={c} />
-          ))}
-        </div>
-      )}
-      {arranged
-        .filter((r) => !layout.hidden.includes(r.id))
-        .map((r) =>
-          r.type === "forNow" ? (
+      {!gridUnderHighlight && grid}
+      {shown.map((r) =>
+          r.type === "highlight" ? (
+            <Fragment key={r.id}>
+              <Highlight item={continuing[0] ?? null} heard={heard} />
+              {gridUnderHighlight && grid}
+            </Fragment>
+          ) : r.type === "forNow" ? (
             <ForNow key={r.id} at={slot} cards={forNowUris.map((u) => forNowCards.get(u)).filter((c): c is ContextCard => !!c).slice(0, FOR_NOW_MAX)} />
           ) : r.type === "shortcuts" ? (
             <ShelfRow key={r.id} title={r.title} note={t("picked by Spotify")} rowClass="tiles">
@@ -194,7 +218,7 @@ export function Home({ name }: { name: string }) {
               ))}
             </ShelfRow>
           ),
-        )}
+      )}
     </div>
   );
 }
@@ -353,73 +377,205 @@ function ContinueGrid({ items }: { items: Halfway[] }) {
         <h2>{t("Continue")}</h2>
       </div>
       <div className="continue-grid">
-        {items.map((h) =>
-          h.type === "episode" ? (
-            <ContinueTile key={h.episode.uri} episode={h.episode} />
-          ) : (
-            <ContinueContext key={h.card.uri} card={h.card} spot={h.spot} />
-          ),
-        )}
+        {items.map((h) => (
+          <ContinueTile key={halfwayKey(h)} item={h} />
+        ))}
       </div>
     </section>
   );
 }
 
-function ContinueTile({ episode: e }: { episode: Episode }) {
+const halfwayKey = (h: Halfway) => (h.type === "episode" ? h.episode.uri : h.card.uri);
+
+/**
+ * What a thing left halfway shows and does, shared by its tile in Continue and the highlight's
+ * wide card, so both open, play and resume it the same way. An episode: how many minutes are
+ * left, and play resumes it in its podcast (Spotify keeps the place). An album or playlist: the
+ * song it was on, of how many, and how far along; while shuffling, the row is not how far it got
+ * (Spotify sends the song's place in the list), so it only says it was shuffling. Play picks up
+ * at that song and place.
+ */
+function useHalfway(h: Halfway) {
   const nav = useNav();
   const openMenu = useContextMenu();
   const getPlayer = usePlayerNow();
   const trackUri = usePlayerSelect((p) => p.track?.uri ?? null);
+  const playingContext = usePlayerSelect((p) => p.contextUri);
   const playing = usePlayerSelect((p) => p.playing);
-  const isCurrent = trackUri === e.uri;
-  const left = Math.max(1, Math.round((e.durationMs - e.playedMs) / 60000));
-  const playThis = () =>
-    isCurrent ? getPlayer().toggle() : (e.show.uri ? play.context(e.show.uri, e.uri) : play.tracks([e.uri], 0)).catch(toast);
+  if (h.type === "episode") {
+    const e = h.episode;
+    const isCurrent = trackUri === e.uri;
+    const left = Math.max(1, Math.round((e.durationMs - e.playedMs) / 60000));
+    return {
+      title: e.name,
+      sub: `${e.show.name ? `${e.show.name} • ` : ""}${t("{n} min left", { n: left })}`,
+      image: e.image,
+      kind: "show" as CardData["kind"],
+      isCurrent,
+      playing: isCurrent && playing,
+      done: Math.min(1, e.playedMs / Math.max(1, e.durationMs)) as number | null,
+      open: () => nav.open(e.uri),
+      menu: cardMenuHandler({ uri: e.uri, kind: "episode", title: e.name, subtitle: e.show.name, image: e.image }, nav, openMenu),
+      play: () => (isCurrent ? getPlayer().toggle() : (e.show.uri ? play.context(e.show.uri, e.uri) : play.tracks([e.uri], 0)).catch(toast)),
+    };
+  }
+  const { card, spot } = h;
+  const isCurrent = playingContext === card.uri;
+  const row = (spot.index ?? 0) + 1;
+  const total = Math.max(card.total ?? row, row);
+  return {
+    title: card.title,
+    sub: spot.shuffle ? t("Shuffling • {kind}", { kind: kindLabel(card) }) : t("Track {n} of {total}", { n: formatCount(row), total: formatCount(total) }),
+    image: card.image,
+    kind: card.kind,
+    isCurrent,
+    playing: isCurrent && playing,
+    done: spot.shuffle ? null : Math.min(1, ((spot.index ?? 0) + (spot.dur ? spot.pos / spot.dur : 0)) / total),
+    open: () => nav.open(card.uri, card.title),
+    menu: cardMenuHandler(card, nav, openMenu),
+    play: () => (isCurrent ? getPlayer().toggle() : play.context(card.uri, spot.track, spot.pos).catch(toast)),
+  };
+}
+
+function ContinueTile({ item }: { item: Halfway }) {
+  const h = useHalfway(item);
   return (
-    <div
-      className="continue-tile"
-      onClick={() => nav.open(e.uri)}
-      onContextMenu={cardMenuHandler({ uri: e.uri, kind: "episode", title: e.name, subtitle: e.show.name, image: e.image }, nav, openMenu)}
-      title={e.name}
-    >
-      <Cover src={e.image} kind="show" className="continue-cover" />
+    <div className="continue-tile" onClick={h.open} onContextMenu={h.menu} title={h.title}>
+      <Cover src={h.image} kind={h.kind} className="continue-cover" />
       <div className="continue-text">
-        <div className={`continue-title ${isCurrent ? "accent" : ""}`}>{e.name}</div>
-        <div className="continue-sub">
-          {e.show.name ? `${e.show.name} • ` : ""}
-          {t("{n} min left", { n: left })}
-        </div>
+        <div className={`continue-title ${h.isCurrent ? "accent" : ""}`}>{h.title}</div>
+        <div className="continue-sub">{h.sub}</div>
       </div>
-      <PlayButton size={32} className="continue-play" playing={isCurrent && playing} onClick={playThis} />
-      <div className="continue-progress" style={{ width: `${Math.min(100, (100 * e.playedMs) / Math.max(1, e.durationMs))}%` }} />
+      <PlayButton size={32} className="continue-play" playing={h.playing} onClick={h.play} />
+      {h.done !== null && <div className="continue-progress" style={{ width: `${100 * h.done}%` }} />}
     </div>
   );
 }
 
-/** An album or playlist left halfway: the song it was on, of how many, and how far along.
- * While shuffling, the row is not how far it got (Spotify sends the song's place in the
- * list), so the tile only says it was shuffling.
- * Play picks up at that song and place. */
-function ContinueContext({ card, spot }: { card: ContextCard; spot: Spot }) {
-  const nav = useNav();
-  const openMenu = useContextMenu();
-  const getPlayer = usePlayerNow();
-  const playingContext = usePlayerSelect((p) => p.contextUri);
-  const playing = usePlayerSelect((p) => p.playing);
-  const isCurrent = playingContext === card.uri;
-  const row = (spot.index ?? 0) + 1;
-  const total = Math.max(card.total ?? row, row);
-  const done = Math.min(1, ((spot.index ?? 0) + (spot.dur ? spot.pos / spot.dur : 0)) / total);
-  const playThis = () => (isCurrent ? getPlayer().toggle() : play.context(card.uri, spot.track, spot.pos).catch(toast));
+/**
+ * The highlight row on top of Home: the latest thing left halfway on a wide card with the
+ * screen's main play, then today's and this week's time listened here (the local history). A
+ * part with nothing to show is left out, and the others take its room.
+ */
+function Highlight({ item, heard }: { item: Halfway | null; heard: Listened | null }) {
+  if (!item && !heard) return null;
   return (
-    <div className="continue-tile" onClick={() => nav.open(card.uri, card.title)} onContextMenu={cardMenuHandler(card, nav, openMenu)} title={card.title}>
-      <Cover src={card.image} kind={card.kind} className="continue-cover" />
-      <div className="continue-text">
-        <div className={`continue-title ${isCurrent ? "accent" : ""}`}>{card.title}</div>
-        <div className="continue-sub">{spot.shuffle ? t("Shuffling • {kind}", { kind: kindLabel(card) }) : t("Track {n} of {total}", { n: formatCount(row), total: formatCount(total) })}</div>
+    <section className="home-highlight" aria-label={t("Highlights")}>
+      <div className={`home-highlight-grid ${item ? "" : "no-hero"} ${heard ? "" : "no-stats"}`}>
+        {item && <Hero key={halfwayKey(item)} item={item} />}
+        {heard && <TodayCard heard={heard} />}
+        {heard && <WeekCard heard={heard} />}
       </div>
-      <PlayButton size={32} className="continue-play" playing={isCurrent && playing} onClick={playThis} />
-      {!spot.shuffle && <div className="continue-progress" style={{ width: `${100 * done}%` }} />}
+    </section>
+  );
+}
+
+function Hero({ item }: { item: Halfway }) {
+  const h = useHalfway(item);
+  return (
+    <div className="home-hero kit-card" onClick={h.open} onContextMenu={h.menu} title={h.title}>
+      <Cover src={h.image} kind={h.kind} className="home-hero-cover" />
+      <div className="home-hero-text">
+        <div className="home-hero-label">{t("Continue listening")}</div>
+        <div className={`home-hero-title ${h.isCurrent ? "accent" : ""}`}>{h.title}</div>
+        <div className="home-hero-sub">{h.sub}</div>
+        {h.done !== null && (
+          <div className="home-hero-progress">
+            <i style={{ width: `${100 * h.done}%` }} />
+          </div>
+        )}
+      </div>
+      <PlayButton size={44} className="home-hero-play" playing={h.playing} onClick={h.play} />
+    </div>
+  );
+}
+
+/** Hours and minutes, the unit small: "3h 42min", "42min". */
+function Duration({ ms }: { ms: number }) {
+  const min = Math.floor(ms / 60000);
+  const h = Math.floor(min / 60);
+  return h ? (
+    <>
+      {h}
+      <small>h</small> {min % 60}
+      <small>min</small>
+    </>
+  ) : (
+    <>
+      {min}
+      <small>min</small>
+    </>
+  );
+}
+
+const durationText = (ms: number) => {
+  const min = Math.floor(ms / 60000);
+  return min >= 60 ? `${Math.floor(min / 60)}h ${min % 60}min` : `${min}min`;
+};
+
+/** A weekday's name, capitalised for the start of a sentence (pt-BR writes them lowercase). */
+const weekdayName = (at: number) => {
+  const s = new Date(at).toLocaleDateString(locale(), { weekday: "long" });
+  return s.charAt(0).toUpperCase() + s.slice(1);
+};
+
+/** "Listened today": the time heard today in Quackify, against yesterday when it has data. */
+function TodayCard({ heard }: { heard: Listened }) {
+  const { today, yesterday } = heard;
+  // Not before today has a number of its own: "100% less" at breakfast says nothing.
+  const change = yesterday !== null && today >= 60000 ? Math.round((100 * (today - yesterday)) / yesterday) : null;
+  return (
+    <div className="home-stat home-today kit-card">
+      <div className="kit-stat">
+        <span className="kit-stat-label">{t("Listened today in Quackify")}</span>
+        {today >= 60000 ? (
+          <span className="kit-stat-value">
+            <Duration ms={today} />
+          </span>
+        ) : (
+          <span className="home-stat-empty">{today > 0 ? t("Less than a minute so far") : t("Nothing played here today yet")}</span>
+        )}
+      </div>
+      {change !== null && (
+        <span className="home-stat-chip">
+          {change > 0
+            ? t("{n}% more than yesterday", { n: change })
+            : change < 0
+              ? t("{n}% less than yesterday", { n: -change })
+              : t("Same as yesterday")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** "This week": a bar a day, Monday first, the most heard one white, and its name. */
+function WeekCard({ heard }: { heard: Listened }) {
+  const { week, top } = heard;
+  const most = Math.max(...week.map((d) => d.ms));
+  const today = dayStart(Date.now());
+  return (
+    <div className="home-stat home-week-card kit-card">
+      <span className="kit-stat-label">{t("This week")}</span>
+      {top === null ? (
+        <span className="home-stat-empty">{t("Nothing played here this week yet")}</span>
+      ) : (
+        <>
+          <div className="home-week" role="img" aria-label={week.map((d) => `${weekdayName(d.day)}: ${durationText(d.ms)}`).join(", ")}>
+            {week.map((d) => (
+              <i
+                key={d.day}
+                className={[d.day === top && "top", d.day === today && "today", !d.ms && "zero"].filter(Boolean).join(" ")}
+                style={{ height: `${d.ms ? Math.max(8, (100 * d.ms) / most) : 4}%` }}
+                title={`${weekdayName(d.day)}: ${durationText(d.ms)}`}
+              />
+            ))}
+          </div>
+          <span className="home-week-line">
+            {top === today ? t("Today is your most listened day this week") : t("{day} was your most listened day", { day: weekdayName(top) })}
+          </span>
+        </>
+      )}
     </div>
   );
 }

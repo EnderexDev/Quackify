@@ -185,6 +185,63 @@ export function leftHalfway(log: Log, now: number): [string, Spot][] {
 export const finished = (s: Spot, total: number) =>
   !s.shuffle && s.dur > 0 && s.index !== null && s.index >= total - 1 && s.pos >= s.dur - END_MS;
 
+// ---- Time listened (Home's "Listened today" and "This week") ----
+
+/** The start of the local day `n` days after the one holding `t` (n may be negative). Built
+ * from the calendar, not by adding 24 h, so a day with a clock change is still one day. */
+export function dayStart(t: number, n = 0): number {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime();
+}
+
+/** The seven days of the calendar week holding `now`, Monday first, as the start of each. */
+export const weekDays = (now: number): number[] => {
+  const back = (new Date(now).getDay() + 6) % 7;
+  return Array.from({ length: 7 }, (_, i) => dayStart(now, i - back));
+};
+
+/**
+ * What was heard on each of these local days (each given by its start), in ms, up to `now`. A
+ * session's heard time is spread over its span by wall time, so one that crosses midnight is
+ * split between its days; the parts add up to the whole.
+ */
+export function heardOnDays(log: Log, days: number[], now: number): number[] {
+  return days.map((from) => {
+    const to = Math.min(dayStart(from, 1), now);
+    let ms = 0;
+    for (const x of log.sessions) {
+      const span = x.end - x.t;
+      const over = Math.min(x.end, to) - Math.max(x.t, from);
+      if (span > 0 && over > 0) ms += (x.ms * over) / span;
+    }
+    return ms;
+  });
+}
+
+export type Listened = {
+  today: number;
+  /** Null when nothing was heard yesterday: no comparison then. */
+  yesterday: number | null;
+  /** The calendar week holding today, Monday first: the start of each day and what was heard. */
+  week: { day: number; ms: number }[];
+  /** The day of the week heard the most; null when the week is empty. */
+  top: number | null;
+};
+
+/** Today, yesterday and this week from the local history; null when the history is empty, so
+ * the cards show that instead of zeros. */
+export function listened(log: Log, now: number): Listened | null {
+  if (!log.sessions.some((x) => x.ms > 0)) return null;
+  const [yesterday, today] = heardOnDays(log, [dayStart(now, -1), dayStart(now)], now);
+  const days = weekDays(now);
+  const week = heardOnDays(log, days, now).map((ms, i) => ({ day: days[i], ms }));
+  // The first of the days tied for the most.
+  let top: number | null = null;
+  let most = 0;
+  for (const d of week) if (d.ms > most) [top, most] = [d.day, d.ms];
+  return { today, yesterday: yesterday > 0 ? yesterday : null, week, top };
+}
+
 // ---- The store ----
 
 function read(): Log {

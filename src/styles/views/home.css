@@ -1,22 +1,37 @@
-/* Home: the header with Customize home, Continue and the Customize popup. */
+/* Home: the header with Customize home, the highlight row, Continue and the Customize popup. */
 
 .home-head {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 16px;
-  margin: 8px 0 20px;
+  margin: 8px 0 18px;
 }
 
-.home-head .greeting {
+.home-title {
   flex: 1;
   min-width: 0;
-  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .home-customize {
   position: relative;
+  flex: none;
 }
 
+.home-customize-btn {
+  gap: 8px;
+  white-space: nowrap;
+  transition:
+    background var(--t-fast),
+    color var(--t-fast);
+}
+
+.home-customize-btn:not(.on):hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+/* A pill button of the app's own (Settings, the profile, the login): kept here for now. */
 .pill-button {
   display: inline-flex;
   align-items: center;
@@ -41,6 +56,184 @@
   color: var(--text);
 }
 
+/* The highlight row: Continue listening on a wide card, then Listened today and This week. A
+   narrow page column (the library and the queue open) puts the wide card on a line of its own
+   and the two numbers under it. */
+.home-highlight {
+  container-type: inline-size;
+  margin-bottom: 28px;
+}
+
+.home-highlight-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--kit-gap);
+}
+
+.home-hero {
+  grid-column: 1 / -1;
+}
+
+@container (min-width: 860px) {
+  .home-highlight-grid {
+    grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .home-hero {
+    grid-column: auto;
+  }
+
+  .home-highlight-grid.no-stats .home-hero {
+    grid-column: 1 / -1;
+  }
+
+  .home-highlight-grid.no-hero {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.home-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  min-height: 122px;
+  padding: 14px;
+  cursor: pointer;
+  transition:
+    background var(--t-fast),
+    border-color var(--t-fast);
+}
+
+.home-hero:hover {
+  background: color-mix(in srgb, var(--glass) 70%, var(--surface-3));
+  border-color: var(--surface-3);
+}
+
+.home-hero-cover {
+  width: 92px;
+  height: 92px;
+  flex: none;
+  --cover-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+}
+
+.home-hero-cover.cover:not(.round, .shape-show),
+.home-hero-cover .cover:not(.round, .shape-show) {
+  border-radius: 14px;
+}
+
+.home-hero-text {
+  flex: 1;
+  min-width: 0;
+  /* Room for the play button in the corner. */
+  padding-right: 52px;
+}
+
+.home-hero-label,
+.home-hero-sub {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-hero-title {
+  margin: 4px 0 2px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* How far it got: a thin white line, never the accent. */
+.home-hero-progress {
+  max-width: 220px;
+  height: 3px;
+  margin-top: 10px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+  overflow: hidden;
+}
+
+.home-hero-progress i {
+  display: block;
+  height: 100%;
+  background: var(--text);
+}
+
+.home-hero-play {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  box-shadow: 0 4px 16px rgba(255, 217, 77, 0.35);
+}
+
+/* Listened today and This week: a label, a big thin number or seven bars, a small line. */
+.home-stat {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  min-height: 122px;
+}
+
+/* The number shrinks with a narrow card rather than leave it. */
+.home-stat .kit-stat-value {
+  font-size: clamp(28px, 17cqi, 44px);
+}
+
+.home-stat-empty {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.home-stat-chip {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.home-week {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 44px;
+}
+
+.home-week i {
+  flex: 1;
+  min-height: 3px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text) 14%, transparent);
+}
+
+.home-week i.today:not(.top) {
+  background: color-mix(in srgb, var(--text) 30%, transparent);
+}
+
+/* The most heard day: white, as the yellow is kept for what plays and the main play. */
+.home-week i.top {
+  background: var(--text);
+}
+
+.home-week-line {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Continue: tiles of two rows of four, each with how far it got. */
 .continue-grid {
   display: grid;
@@ -55,9 +248,11 @@
   gap: 12px;
   height: 56px;
   padding-right: 10px;
-  border-radius: var(--r-md);
+  border-radius: 14px;
   overflow: hidden;
-  background: var(--surface-2);
+  border: 1px solid var(--line);
+  background: var(--glass);
+  box-shadow: 0 6px 18px var(--kit-shadow-color);
   cursor: pointer;
   transition: background var(--t-fast);
 }
@@ -260,7 +455,8 @@
 .shelf.for-now {
   padding: 14px 16px 6px;
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--kit-r-card);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--aura-2) 16%, transparent),

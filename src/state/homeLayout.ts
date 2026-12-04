@@ -26,6 +26,9 @@ export const LIBRARY_ROWS: { filter: Exclude<LibraryFilter, null>; readonly titl
 
 export const libraryRowId = (filter: string) => `library:${filter}`;
 
+/** The highlight row on top of Home (Continue listening, Listened today, This week). */
+export const HIGHLIGHT_ID = "highlight";
+
 function read(): HomeLayout {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? "null");
@@ -73,12 +76,13 @@ export function useHomeLayout(): HomeLayout {
 /**
  * The rows in the order to show them: pinned first, then the user's order, then rows the user
  * never placed in the order Spotify sent them. Hidden rows stay in the list (the editor shows
- * them); `visible` drops them.
+ * them); `visible` drops them. `leading`: rows that, while the user has not placed them, go
+ * before the placed ones, so a row added on top after the user saved an order still lands on top.
  */
-export function arrange<T extends { id: string }>(rows: T[], layout: HomeLayout): T[] {
+export function arrange<T extends { id: string }>(rows: T[], layout: HomeLayout, leading: string[] = []): T[] {
   const rank = (id: string) => {
     const i = layout.order.indexOf(id);
-    return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+    return i >= 0 ? i : leading.includes(id) ? -1 : Number.MAX_SAFE_INTEGER;
   };
   return rows
     .map((row, i) => ({ row, i }))
