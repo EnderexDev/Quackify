@@ -4,8 +4,8 @@
    them, over the aura. The widths here match NARROW and COMPACT in App.tsx. */
 
 .shell {
-  --side-w: minmax(232px, 280px);
-  --queue-w: minmax(260px, 310px);
+  --side-w: minmax(220px, 250px);
+  --queue-w: minmax(260px, 290px);
   position: relative;
   z-index: 1;
   display: grid;

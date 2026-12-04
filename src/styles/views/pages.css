@@ -3,7 +3,8 @@
    the cards' shadow and their lift on hover. */
 
 .page {
-  padding: 6px 8px 28px;
+  /* 10px at the sides: a shelf's row reaches 10px past the page for its cards' lift. */
+  padding: 6px 10px 28px;
   min-height: 100%;
 }
 

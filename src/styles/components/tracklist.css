@@ -269,3 +269,29 @@
     display: none;
   }
 }
+
+/* By the list's own width, not the window's: with Your Library and the queue both open the page
+   column is narrow at any window size. The date added goes first, then the album. */
+.tracklist {
+  container: tracklist / inline-size;
+}
+
+@container tracklist (max-width: 700px) {
+  .tracklist.with-added .track-row {
+    --cols: 22px minmax(0, 4fr) minmax(0, 3fr) 112px;
+  }
+
+  .tracklist .track-added {
+    display: none;
+  }
+}
+
+@container tracklist (max-width: 540px) {
+  .tracklist:not(.no-album, .with-plays) .track-row {
+    --cols: 22px minmax(0, 1fr) 112px;
+  }
+
+  .tracklist .track-album {
+    display: none;
+  }
+}
