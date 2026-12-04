@@ -137,7 +137,7 @@ function App() {
         <div className="splash-ring">
           <AppLogo size={56} />
         </div>
-        <p className="muted small">{t("Connecting to Spotify…")}</p>
+        <p className="muted small splash-status">{t("Connecting to Spotify…")}</p>
         <WindowStrip />
       </div>
     );
@@ -465,28 +465,31 @@ function Login({ onLoggedIn, onWebPlayer }: { onLoggedIn: (s: Status) => void; o
 
   return (
     <div className="login">
-      <AppLogo size={88} className="login-logo" />
-      <h1>Quackify</h1>
-      <p className="muted">{t("Your music, in a quack.")}</p>
-      <div className="login-actions">
-        <button className="primary login-button" onClick={login} disabled={waiting}>
-          <span className="login-dot" aria-hidden />
-          {waiting ? t("Waiting for the browser…") : t("Log in with Spotify")}
-        </button>
-        {waiting && (
-          <button className="login-cancel" onClick={() => invoke("spotify_cancel_login")}>
-            {t("Cancel")}
+      {/* Two floating cards on the yellow aura: the login, and the way in for Free accounts. */}
+      <div className="login-card kit-card">
+        <AppLogo size={88} className="login-logo" />
+        <h1>Quackify</h1>
+        <p className="muted">{t("Your music, in a quack.")}</p>
+        <div className="login-actions">
+          <button className="primary login-button" onClick={login} disabled={waiting}>
+            <span className="login-dot" aria-hidden />
+            {waiting ? t("Waiting for the browser…") : t("Log in with Spotify")}
           </button>
+          {waiting && (
+            <button className="login-cancel" onClick={() => invoke("spotify_cancel_login")}>
+              {t("Cancel")}
+            </button>
+          )}
+        </div>
+        {error ? (
+          <p className="error login-error" role="alert">
+            {error}
+          </p>
+        ) : (
+          <p className="muted small">{t("Needs Spotify Premium. The login opens in your browser.")}</p>
         )}
       </div>
-      {error ? (
-        <p className="error login-error" role="alert">
-          {error}
-        </p>
-      ) : (
-        <p className="muted small">{t("Needs Spotify Premium. The login opens in your browser.")}</p>
-      )}
-      <div className={`login-free ${free ? "highlight" : ""}`}>
+      <div className={`login-free kit-card ${free ? "highlight" : ""}`}>
         <strong>{t("Spotify Free?")}</strong>
         <p className="muted small">
           {t("Spotify only lets Premium accounts into apps like Quackify. With Free you can still listen here, with Spotify's own web player inside Quackify. Quackify's player, queue, lyrics and the rest need Premium.")}

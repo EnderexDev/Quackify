@@ -1,10 +1,20 @@
-/* Settings */
+/* Settings (spec "Layout novo"): the big title, the index of the sections as pills in a floating
+   panel, each group of settings a floating card (.kit-card). What decides the layout is the page
+   column's width, not the window's: at 1280 with Your Library and the queue docked the column is
+   narrower than at 960 with neither, so the page is its own size container. */
+.settings {
+  container: settings / inline-size;
+}
 
-/* The index of the sections beside the cards; both use the window's width. */
+.settings-heading {
+  margin: 12px 0 18px;
+}
+
+/* The index beside the cards, sticky while they scroll. */
 .settings-layout {
   display: grid;
-  grid-template-columns: clamp(160px, 13%, 240px) minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: 196px minmax(0, 1fr);
+  gap: var(--kit-gap);
   align-items: start;
 }
 
@@ -13,14 +23,16 @@
   top: 0;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  padding: 8px;
 }
 
-.settings-index button {
-  padding: 8px 12px;
-  border-radius: var(--r-sm);
-  color: var(--muted);
-  font-size: 13px;
+/* Each section a pill; the one in view white, as the kit's active pill. */
+.settings-index .kit-pill {
+  justify-content: flex-start;
+  width: 100%;
+  border-color: transparent;
+  background: transparent;
   font-weight: 600;
   text-align: left;
   transition:
@@ -28,30 +40,43 @@
     color var(--t-fast);
 }
 
-.settings-index button:hover {
+.settings-index .kit-pill:hover {
+  background: var(--surface-2);
   color: var(--text);
 }
 
-.settings-index button.on {
-  background: var(--surface-2);
-  color: var(--text);
+.settings-index .kit-pill.on {
+  background: var(--text);
+  color: var(--bg);
+}
+
+/* A narrow page column: the index goes above the cards, its pills in rows. */
+@container settings (max-width: 759px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-index {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .settings-index .kit-pill {
+    width: auto;
+  }
 }
 
 .settings-cards {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--kit-gap);
   min-width: 0;
 }
 
-/* Each group is a glass card. */
-.settings-group {
+/* Each group is a floating card (.kit-card); its rows sit on the card's own padding. */
+.settings-group.kit-card {
   padding: 16px 20px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-lg);
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
   scroll-margin-top: 12px;
 }
 
@@ -115,16 +140,32 @@
   background: currentColor;
 }
 
+/* About: the logo, the version as a big thin number and the tagline. */
 .settings-about {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  padding: 4px 0 8px;
+  gap: 10px 16px;
+  padding: 6px 0 14px;
   color: var(--accent);
 }
 
-.settings-about .settings-title {
-  color: var(--text);
+.settings-about .kit-stat {
+  gap: 8px;
+}
+
+.settings-about-line {
+  flex: 1 1 200px;
+  align-self: flex-end;
+}
+
+/* The cache in use: the number and its unit instead of a line of text. */
+.settings-stat-row .kit-stat {
+  gap: 8px;
+}
+
+.settings-stat-row .kit-stat .small {
+  margin-top: -2px;
 }
 
 /* Progress bar: three cards with a preview each; the one in use has a white ring. */
@@ -213,30 +254,23 @@
   color: var(--bg);
 }
 
-@media (max-width: 1099px) {
-  .settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .settings-index {
-    display: none;
-  }
-}
-
 .settings-title {
   font-weight: 600;
   margin-bottom: 2px;
 }
 
+/* A select in the pill form of the kit's pills. */
 .settings-row select {
   flex: none;
   min-width: 200px;
-  padding: 8px 12px;
-  border-radius: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--kit-r-pill);
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text);
   font: inherit;
+  font-size: 13px;
 }
 
 .settings-row select:disabled {

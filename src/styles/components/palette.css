@@ -18,12 +18,12 @@
   max-height: min(520px, calc(100vh - 48px));
   display: flex;
   flex-direction: column;
-  border-radius: var(--r-lg);
+  border-radius: var(--kit-r-panel);
   border: 1px solid var(--line);
   background: var(--popup);
   -webkit-backdrop-filter: var(--blur-popup);
   backdrop-filter: var(--blur-popup);
-  box-shadow: var(--shadow-popup);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
   overflow: hidden;
   animation: palette-in 200ms var(--ease-out);
 }
@@ -91,7 +91,7 @@
   gap: 12px;
   height: 48px;
   padding: 0 8px;
-  border-radius: var(--r-md);
+  border-radius: var(--kit-r-btn);
   cursor: pointer;
   animation: palette-row 220ms var(--ease-out) both;
 }

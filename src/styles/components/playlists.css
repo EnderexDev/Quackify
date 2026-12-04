@@ -49,7 +49,7 @@
   place-items: center;
 }
 
-/* Dialogs (Figma "Diálogos e menus"): a glass card with 22px corners, the title in 18px, pill
+/* Dialogs (Figma "Diálogos e menus"): a glass card with the kit's panel radius, the title in 18px, pill
    buttons of 31px: Cancel bare, the action in white (red when it deletes), Close soft. */
 .dialog {
   width: min(440px, 92vw);
@@ -58,8 +58,8 @@
   -webkit-backdrop-filter: var(--blur-popup);
   backdrop-filter: var(--blur-popup);
   border: 1px solid var(--surface-3);
-  border-radius: 22px;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+  border-radius: var(--kit-r-panel);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
 }
 
 .dialog.confirm {
@@ -91,7 +91,7 @@
 .field textarea {
   background: var(--surface-2);
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--kit-r-btn);
   padding: 9px 12px;
   color: var(--text);
   font: inherit;
@@ -180,7 +180,7 @@
   width: 100%;
   padding: 10px 12px;
   border: 1.5px solid transparent;
-  border-radius: 10px;
+  border-radius: var(--kit-r-btn);
   background: var(--surface-2);
   color: var(--text);
   font: inherit;

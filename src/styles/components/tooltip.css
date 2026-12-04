@@ -11,8 +11,8 @@
   -webkit-backdrop-filter: var(--blur-popup);
   backdrop-filter: var(--blur-popup);
   border: 1px solid var(--surface-3);
-  border-radius: var(--r-sm);
-  box-shadow: var(--shadow-popup);
+  border-radius: var(--kit-r-btn);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
   color: var(--text);
   font-size: 12px;
   font-weight: 600;

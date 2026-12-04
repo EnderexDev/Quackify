@@ -95,7 +95,7 @@
   flex: none;
   width: 220px;
   padding: 8px 12px;
-  border-radius: 6px;
+  border-radius: var(--kit-r-btn);
   border: 1px solid var(--line);
   background: var(--panel-2);
   color: var(--text);
@@ -116,7 +116,7 @@
 .settings-warning {
   margin: 10px 0;
   padding: 10px 12px;
-  border-radius: 6px;
+  border-radius: var(--kit-r-btn);
   background: rgba(255, 107, 107, 0.12);
   color: var(--danger);
 }

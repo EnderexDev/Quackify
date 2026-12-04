@@ -47,7 +47,7 @@
   background: var(--glass-strong);
   -webkit-backdrop-filter: var(--blur-popup);
   backdrop-filter: var(--blur-popup);
-  box-shadow: var(--shadow-popup);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
   animation: selection-in var(--t-mid) var(--ease-spring);
 }
 

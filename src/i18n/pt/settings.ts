@@ -2,6 +2,7 @@
 // and the states every page shares. Keys are the English in the code.
 export default {
   // Settings
+  "on this computer": "deste computador",
   "Normal (96 kbps)": "Normal (96 kbps)",
   "High (160 kbps)": "Alta (160 kbps)",
   "Very high (320 kbps)": "Muito alta (320 kbps)",
@@ -91,6 +92,7 @@ export default {
   "Start minimized": "Iniciar minimizado",
   "When it starts with Windows, Quackify waits in the tray instead of opening its window.": "Quando inicia com o Windows, o Quackify espera na bandeja em vez de abrir a janela.",
   "About": "Sobre",
+  "Quackify version": "Versão do Quackify",
   "A Spotify player, yellow, with a duck's taste.": "Um player de Spotify, amarelo, com gosto de pato.",
   "Not in Quackify yet: crossfade, the equalizer and mono audio (its player has none of them). Lossless audio and downloads for offline listening are only allowed in Spotify's own apps.": "Ainda não tem no Quackify: crossfade, equalizador e áudio mono (o player dele não tem nenhum). Áudio lossless e downloads pra ouvir offline só são permitidos nos apps do próprio Spotify.",
   "Simple": "Simples",
