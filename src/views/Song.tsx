@@ -8,11 +8,11 @@ import type { Artist } from "../api/types";
 import { Cover } from "../components/Cover";
 import { useContextMenu } from "../components/ContextMenu";
 import { openCredits } from "../components/Credits";
-import { HeartIcon, HeartOutlineIcon, MicIcon, PlaylistAddIcon } from "../components/icons";
+import { HeartIcon, HeartOutlineIcon, MicIcon, MoreIcon, PlaylistAddIcon } from "../components/icons";
 import { Empty } from "./common";
+import { Pills } from "./pageHead";
 import { SaveButton } from "../components/LikeButton";
 import { openPlaylistPicker, trackMenu } from "../components/menus";
-import { Segmented } from "../components/Segmented";
 import { activeLine, useLyrics } from "../state/lyrics";
 import { lyricsSize, type LyricsSize } from "../state/prefs";
 import { useNav } from "../state/nav";
@@ -35,13 +35,17 @@ export function SongView() {
   if (!track)
     return (
       <div className="song-page empty">
-        <p>{t("Play a song to see it here.")}</p>
+        <div className="kit-card">
+          <p>{t("Play a song to see it here.")}</p>
+        </div>
       </div>
     );
   return (
     <div className="song-page">
-      <SongInfo track={track} />
-      <SongLyrics uri={track.uri} />
+      <div className="song-grid">
+        <SongInfo track={track} />
+        <SongLyrics uri={track.uri} />
+      </div>
     </div>
   );
 }
@@ -53,26 +57,40 @@ function SongInfo({ track }: { track: NowPlaying }) {
   const isTrack = track.uri.startsWith("spotify:track:");
   const [saved, toggleSaved] = useSaved(isTrack ? track.uri : null);
   return (
-    <section className="song-info">
+    <section className={`kit-card song-info ${episode ? "" : "with-corner"}`}>
       <Cover src={track.image} className="song-cover" />
-      <div className="song-kind">{episode ? t("Episode") : t("Song")}</div>
-      <h1 className="song-title" title={track.name}>
-        {track.name}
-      </h1>
-      <div className="song-meta">
-        {track.artists.map((a, i) => (
-          <span key={a.uri || i}>
-            {i > 0 && ", "}
-            <a onClick={() => (a.uri ? nav.open(a.uri) : episode && nav.open(track.uri))}>{a.name}</a>
-          </span>
-        ))}
-        {track.album.name && !episode && (
-          <>
-            {" · "}
-            <a onClick={() => track.album.uri && nav.open(track.album.uri)}>{track.album.name}</a>
-          </>
-        )}
-        {track.duration_ms > 0 && <> · {formatDuration(track.duration_ms)}</>}
+      <div className="song-head">
+        <div className="song-kind">{episode ? t("Episode") : t("Song")}</div>
+        <h1 className="kit-title song-title" title={track.name}>
+          {track.name}
+          {track.artists.length > 0 && (
+            <span className="kit-dim song-artists-dim">
+              {track.artists.map((a, i) => (
+                <span key={a.uri || i}>
+                  {i > 0 && ", "}
+                  <a onClick={() => (a.uri ? nav.open(a.uri) : episode && nav.open(track.uri))}>{a.name}</a>
+                </span>
+              ))}
+            </span>
+          )}
+        </h1>
+        <div className="song-meta">
+          {[
+            track.album.name && !episode && (
+              <a key="a" onClick={() => track.album.uri && nav.open(track.album.uri)}>
+                {track.album.name}
+              </a>
+            ),
+            track.duration_ms > 0 && formatDuration(track.duration_ms),
+          ]
+            .filter(Boolean)
+            .map((x, i) => (
+              <span key={i}>
+                {i > 0 && " · "}
+                {x}
+              </span>
+            ))}
+        </div>
       </div>
 
       <div className="song-actions">
@@ -95,8 +113,9 @@ function SongInfo({ track }: { track: NowPlaying }) {
         )}
         {!episode && (
           <button
-            className="more-btn"
+            className="kit-corner-btn song-more"
             aria-label={t("More")}
+            title={t("More options")}
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               openMenu(
@@ -109,7 +128,7 @@ function SongInfo({ track }: { track: NowPlaying }) {
               );
             }}
           >
-            •••
+            <MoreIcon size={16} />
           </button>
         )}
       </div>
@@ -252,11 +271,11 @@ function SongLyrics({ uri }: { uri: string }) {
   }, [active]);
 
   return (
-    <section className={`song-lyrics size-${size}`}>
+    <section className={`kit-card song-lyrics size-${size}`}>
       <div className="song-lyrics-head">
         <h2>{t("Lyrics")}</h2>
         {l?.synced && <span className="muted small">{t("synced")}</span>}
-        <Segmented className="song-lyrics-size" label={t("Lyrics size")} options={SIZES} value={size} onChange={setSize} />
+        <Pills className="song-lyrics-size" label={t("Lyrics size")} options={SIZES} value={size} onChange={setSize} />
       </div>
       <div className="song-lyrics-body">
         {state.status === "loading" && <div className="spinner" />}

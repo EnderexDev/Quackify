@@ -6,7 +6,6 @@ import { t } from "../i18n";
 import type { Episode, EpisodePage } from "../api/types";
 import { useContextMenu, type MenuItem } from "../components/ContextMenu";
 import { CheckIcon, MoreIcon, PauseIcon, PlayIcon, QueueIcon, SearchIcon } from "../components/icons";
-import { Segmented } from "../components/Segmented";
 import { Cover } from "../components/Cover";
 import { SaveButton } from "../components/LikeButton";
 import { copy, followMenu, webLink } from "../components/menus";
@@ -15,9 +14,10 @@ import { useNav } from "../state/nav";
 import { useSaved } from "../state/saved";
 import { usePlayer } from "../state/player";
 import { notify, toast  } from "../state/toast";
-import { formatLength } from "../util/format";
+import { formatCount, formatLength } from "../util/format";
 import { useAsync } from "../util/useAsync";
 import { Failed, Loading } from "./common";
+import { LengthStat, PageHead, Pills, Stat } from "./pageHead";
 
 /** Which episodes the list shows: all, the ones not started, or the ones left halfway. */
 type EpisodeFilter = "all" | "unplayed" | "progress";
@@ -51,35 +51,44 @@ export function ShowView({ uri }: { uri: string }) {
 
   return (
     <div className="page collection show" style={{ ["--tint" as string]: s.color ?? "#3a3a3a" }}>
-      <header className="hero">
-        <Cover src={s.image} kind="show" shaped className="hero-cover" />
-        <div className="hero-text">
-          <span className="hero-kind">{t("Podcast")}</span>
-          <h1 className={`hero-title ${s.name.length > 28 ? "long" : ""}`}>{s.name}</h1>
-          {s.description && <p className="hero-desc">{s.description}</p>}
-          <p className="hero-meta">
-            <b className="hero-owner">{s.publisher}</b>
-            {s.rating !== null && <span> • ★ {s.rating.toFixed(1)}</span>}
-          </p>
-          {s.topics.length > 0 && (
-            <div className="hero-guests">
-              {s.topics.map((t) => (
-                <span key={t} className="chip">
-                  {t}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      </header>
-      <div className="actions">
-        <PlayButton size={56} playing={isCurrent && player.playing} onClick={playShow} />
-        <SaveButton uri={uri} kind="show" />
-        <button className="more-btn" aria-label={t("More options for {name}", { name: s.name })} title={t("More options")} onClick={(e) => openMenu(e, followMenu(uri, following))}>
-          •••
-        </button>
+      <PageHead
+        cover={<Cover src={s.image} kind="show" shaped className="head-cover" />}
+        kind={t("Podcast")}
+        title={
+          <>
+            {s.name}
+            {s.publisher && <span className="kit-dim head-dim">{s.publisher}</span>}
+          </>
+        }
+        long={s.name.length + s.publisher.length > 34}
+        stats={
+          <>
+            {first.total > 0 && <Stat label={t("Episodes")} value={formatCount(first.total)} />}
+            {s.rating !== null && <Stat label={t("Rating")} value={s.rating.toFixed(1)} unit="★" />}
+          </>
+        }
+        more={{ label: t("More options for {name}", { name: s.name }), onClick: (e) => openMenu(e, followMenu(uri, following)) }}
+        actions={
+          <>
+            <PlayButton size={56} playing={isCurrent && player.playing} onClick={playShow} />
+            <SaveButton uri={uri} kind="show" />
+          </>
+        }
+      >
+        {s.description && <p className="head-desc">{s.description}</p>}
+        {s.topics.length > 0 && (
+          <div className="head-chips">
+            {s.topics.map((t) => (
+              <span key={t} className="chip">
+                {t}
+              </span>
+            ))}
+          </div>
+        )}
+      </PageHead>
+      <div className="page-bar">
+        <Pills options={filters()} value={filter} onChange={setFilter} label={t("Episodes")} className="episode-filters" />
         <div className="list-tools">
-          <Segmented options={filters()} value={filter} onChange={setFilter} label={t("Episodes")} />
           <label className="list-search">
             <SearchIcon size={16} />
             <input
@@ -138,9 +147,9 @@ function Episodes({ showUri, first, filter, text }: { showUri: string; first: Ep
     return () => io.disconnect();
   }, [next, showUri, failed]);
 
-  if (episodes.length === 0) return <p className="muted">{t("No episodes yet.")}</p>;
+  if (episodes.length === 0) return <p className="muted pad">{t("No episodes yet.")}</p>;
   return (
-    <div className="episode-list">
+    <div className="episode-list kit-card">
       {shown.map((e) => (
         <EpisodeRow key={e.uri} episode={e} contextUri={showUri} />
       ))}
@@ -257,47 +266,61 @@ export function EpisodeView({ uri }: { uri: string }) {
 
   return (
     <div className="page collection episode-page" style={{ ["--tint" as string]: "#5a3a2a" }}>
-      <header className="hero">
-        <Cover src={e.image} kind="show" shaped className="hero-cover" />
-        <div className="hero-text">
-          <span className="hero-kind">{t("Episode")}</span>
-          <h1 className={`hero-title ${e.name.length > 40 ? "long" : ""}`}>{e.name}</h1>
-          {e.show.name && (
-            <p className="hero-desc">
-              <button className="hero-owner" disabled={!e.show.uri} onClick={() => nav.open(e.show.uri)}>
-                {e.show.name}
-              </button>
-            </p>
-          )}
-          <p className="hero-meta">
-            {[formatDay(e.released), formatLength(e.durationMs), halfway ? t("{n} min left", { n: minutesLeft(e, at) }) : e.finished ? t("Played") : ""]
-              .filter(Boolean)
-              .join(" • ")}
-          </p>
-          {at > 0 && (
-            <div className="episode-hero-progress">
-              <span className="episode-progress wide">
-                <span style={{ width: `${share}%` }} />
+      <PageHead
+        cover={<Cover src={e.image} kind="show" shaped className="head-cover" />}
+        kind={t("Episode")}
+        title={
+          <>
+            {e.name}
+            {e.show.name && (
+              <span className="kit-dim head-dim">
+                {e.show.uri ? (
+                  <a className="head-link" onClick={() => nav.open(e.show.uri)}>
+                    {e.show.name}
+                  </a>
+                ) : (
+                  e.show.name
+                )}
               </span>
-              <span className="muted small">{share}%</span>
-            </div>
-          )}
-        </div>
-      </header>
-      <div className="actions">
-        <PlayButton size={56} playing={isCurrent && player.playing} onClick={playThis} />
-        {halfway && !isCurrent && <span className="muted">{t("Continue where you stopped")}</span>}
-        <button className="more-btn" aria-label={t("More options for {name}", { name: e.name })} title={t("More options")} onClick={(ev) => openMenu(ev, episodeMenu(e, playThis, nav, isCurrent && player.playing))}>
-          •••
-        </button>
-      </div>
+            )}
+          </>
+        }
+        long={e.name.length + (e.show.name?.length ?? 0) > 34}
+        stats={
+          <>
+            {e.durationMs > 0 && <LengthStat label={t("Duration")} ms={e.durationMs} />}
+            {at > 0 && <Stat className="episode-heard" label={t("Heard")} value={share} unit="%" />}
+          </>
+        }
+        more={{
+          label: t("More options for {name}", { name: e.name }),
+          onClick: (ev) => openMenu(ev, episodeMenu(e, playThis, nav, isCurrent && player.playing)),
+        }}
+        actions={
+          <>
+            <PlayButton size={56} playing={isCurrent && player.playing} onClick={playThis} />
+            {halfway && !isCurrent && <span className="muted">{t("Continue where you stopped")}</span>}
+          </>
+        }
+      >
+        <p className="head-meta">
+          {[formatDay(e.released), halfway ? t("{n} min left", { n: minutesLeft(e, at) }) : e.finished ? t("Played") : ""].filter(Boolean).join(" • ")}
+        </p>
+        {at > 0 && (
+          <div className="episode-hero-progress">
+            <span className="episode-progress wide">
+              <span style={{ width: `${share}%` }} />
+            </span>
+          </div>
+        )}
+      </PageHead>
       <div className="episode-body">
-        <section className="episode-about">
+        <section className="episode-about kit-card">
           <h2>{t("About this episode")}</h2>
           <p className="muted">{e.description || t("No description.")}</p>
         </section>
         {e.show.uri && (
-          <button className="side-card episode-show" onClick={() => nav.open(e.show.uri)}>
+          <button className="kit-card episode-show" onClick={() => nav.open(e.show.uri)}>
             <h3>{t("Podcast")}</h3>
             <div className="pick">
               <Cover src={e.image} kind="show" className="pick-cover" />

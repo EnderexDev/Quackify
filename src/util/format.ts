@@ -29,7 +29,12 @@ export function formatAgo(iso: string | null): string {
 
 /** A list's length the way Spotify writes it: "2 h 41 min", "45 min". */
 export function formatLength(ms: number): string {
-  const min = Math.round(ms / 60000);
-  const h = Math.floor(min / 60);
-  return h ? `${h} h ${min % 60} min` : `${min} min`;
+  const { h, min } = lengthParts(ms);
+  return h ? `${h} h ${min} min` : `${min} min`;
+}
+
+/** The hours and minutes formatLength writes, apart (a page's big number sets the units small). */
+export function lengthParts(ms: number): { h: number; min: number } {
+  const total = Math.round(ms / 60000);
+  return { h: Math.floor(total / 60), min: total % 60 };
 }

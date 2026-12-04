@@ -5,15 +5,16 @@
 .episode-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  padding: 8px;
 }
 
 .episode-row {
   display: flex;
   align-items: center;
   gap: 16px;
-  padding: 12px;
-  border-radius: var(--r-md);
+  padding: 10px;
+  border-radius: 12px;
   cursor: pointer;
   transition: background var(--t-fast);
 }
@@ -150,7 +151,8 @@
   color: var(--on-accent);
 }
 
-/* Episode page */
+/* Episode page: the header card, then About and the podcast as two cards side by side, one
+   under the other when the page column is narrow (by the column, not the window). */
 .episode-hero-progress {
   display: flex;
   align-items: center;
@@ -159,15 +161,20 @@
 }
 
 .episode-progress.wide {
-  width: clamp(200px, 20vw, 360px);
+  width: clamp(160px, 40cqi, 360px);
   height: 4px;
 }
 
 .episode-body {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(300px, 27%, 520px);
-  gap: 24px;
-  align-items: start;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.episode-about {
+  flex: 3 1 420px;
+  min-width: 0;
 }
 
 .episode-about h2 {
@@ -175,26 +182,31 @@
 }
 
 .episode-about p {
+  margin: 0;
   white-space: pre-line;
   max-width: 90ch;
   line-height: 1.55;
 }
 
 .episode-show {
+  flex: 1 1 260px;
+  min-width: min(260px, 100%);
+  max-width: 520px;
   display: block;
-  width: 100%;
   text-align: left;
   cursor: pointer;
+  font: inherit;
+  transition: background var(--t-fast);
 }
 
 .episode-show:hover {
-  background: var(--surface-3);
+  background: color-mix(in srgb, var(--kit-panel-bg, var(--surface-2)) 70%, var(--surface-3));
 }
 
-@media (max-width: 1099px) {
-  .episode-body {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.episode-show h3 {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 0 0 10px;
 }
 
 .link-strong {

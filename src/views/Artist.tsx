@@ -6,10 +6,9 @@ import { CardGrid, Shelf } from "../components/Card";
 import { Cover } from "../components/Cover";
 import { SaveButton } from "../components/LikeButton";
 import { PlayButton } from "../components/PlayButton";
-import { Segmented } from "../components/Segmented";
 import { TrackList } from "../components/TrackList";
 import { useContextMenu } from "../components/ContextMenu";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, GridIcon, ListIcon, ShuffleIcon } from "../components/icons";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, GridIcon, ListIcon, MoreIcon, ShuffleIcon } from "../components/icons";
 import { followMenu } from "../components/menus";
 import { useNav } from "../state/nav";
 import { useSaved } from "../state/saved";
@@ -19,6 +18,7 @@ import { formatCount } from "../util/format";
 import { useAsync } from "../util/useAsync";
 import { usePaged } from "./Cards";
 import { Empty, Failed, Loading } from "./common";
+import { Pills, Stat } from "./pageHead";
 
 type Tab = "overview" | "discography" | "about";
 // A function: read when drawn, in the language shown then.
@@ -47,27 +47,41 @@ export function Artist({ uri }: { uri: string }) {
   const topUris = top.map((t) => t.uri);
   const isCurrent = !!trackUri && topUris.includes(trackUri);
 
+  const photo = data.header ?? data.image;
+
   return (
     <div className="page artist">
-      <header
-        className="artist-hero"
-        style={{ backgroundImage: data.header ? `url(${data.header})` : data.image ? `url(${data.image})` : undefined }}
-      >
+      <header className={`kit-card artist-hero ${photo ? "" : "no-photo"}`} style={{ backgroundImage: photo ? `url(${photo})` : undefined }}>
         <div className="artist-hero-shade" />
-        <div className="artist-hero-text">
-          {data.verified && (
-            <span className="verified">
-              <span className="verified-badge">
-                <CheckIcon size={11} />
+        <div className="artist-hero-row">
+          <div className="artist-hero-text">
+            {data.verified && (
+              <span className="verified">
+                <span className="verified-badge">
+                  <CheckIcon size={11} />
+                </span>
+                {t("Verified artist")}
               </span>
-              {t("Verified artist")}
-            </span>
+            )}
+            <h1 className="kit-title">{data.name}</h1>
+          </div>
+          {(data.monthlyListeners !== null || data.followers !== null) && (
+            <div className="artist-stats">
+              {data.monthlyListeners !== null && <Stat label={t("Monthly listeners")} value={formatCount(data.monthlyListeners)} />}
+              {data.followers !== null && <Stat label={t("Followers")} value={formatCount(data.followers)} />}
+            </div>
           )}
-          <h1>{data.name}</h1>
-          {data.monthlyListeners !== null && <p>{t("{n} monthly listeners", { n: formatCount(data.monthlyListeners) })}</p>}
         </div>
+        <button
+          className="kit-corner-btn artist-more"
+          aria-label={t("More options for {name}", { name: data.name })}
+          title={t("More options")}
+          onClick={(e) => openMenu(e, followMenu(uri, following))}
+        >
+          <MoreIcon size={16} />
+        </button>
       </header>
-      <div className="actions artist-actions">
+      <div className="artist-bar">
         <PlayButton
           size={56}
           playing={isCurrent && playing}
@@ -82,10 +96,7 @@ export function Artist({ uri }: { uri: string }) {
           <ShuffleIcon size={28} />
         </button>
         <SaveButton uri={uri} kind="artist" />
-        <button className="more-btn" aria-label={t("More options for {name}", { name: data.name })} title={t("More options")} onClick={(e) => openMenu(e, followMenu(uri, following))}>
-          •••
-        </button>
-        <Segmented className="artist-tabs" options={tabs()} value={tab} onChange={setTab} label={t("Artist")} />
+        <Pills className="artist-tabs" options={tabs()} value={tab} onChange={setTab} label={t("Artist")} />
       </div>
       {tab === "overview" && <Overview data={data} onAbout={() => setTab("about")} />}
       {tab === "discography" && <Discography uri={uri} name={data.name} />}
@@ -130,7 +141,7 @@ function Overview({ data, onAbout }: { data: Data; onAbout: () => void }) {
           <aside className="artist-side">
             {data.pick && <ArtistPick card={data.pick.card} comment={data.pick.comment} />}
             {data.bio && (
-              <div className="side-card">
+              <div className="kit-card side-card">
                 <h3>{t("About")}</h3>
                 <p className="side-bio">{data.bio}</p>
                 <button className="link side-more" onClick={onAbout}>
@@ -156,7 +167,7 @@ function Overview({ data, onAbout }: { data: Data; onAbout: () => void }) {
 function ArtistPick({ card, comment }: { card: CardData; comment: string }) {
   const nav = useNav();
   return (
-    <div className="side-card">
+    <div className="kit-card side-card">
       <h3>{t("Artist's pick")}</h3>
       <div className="pick" onClick={() => nav.open(card.uri)}>
         <Cover src={card.image} kind={card.kind} className="pick-cover" />
@@ -184,14 +195,16 @@ function Discography({ uri, name }: { uri: string; name: string }) {
     <section className="discography">
       <div className="shelf-head">
         <h2>{t("Discography")}</h2>
-        <div className="view-toggle">
-          <button className={`icon-btn ${view === "grid" ? "on" : ""}`} aria-label={t("Grid")} title={t("Grid")} onClick={() => pick("grid")}>
-            <GridIcon size={18} />
-          </button>
-          <button className={`icon-btn ${view === "list" ? "on" : ""}`} aria-label={t("List")} title={t("List")} onClick={() => pick("list")}>
-            <ListIcon size={18} />
-          </button>
-        </div>
+        <Pills
+          className="view-toggle"
+          label={t("View as")}
+          options={[
+            { id: "grid", label: <GridIcon size={16} />, title: t("Grid") },
+            { id: "list", label: <ListIcon size={16} />, title: t("List") },
+          ]}
+          value={view}
+          onChange={pick}
+        />
       </div>
       <DiscographyPages key={view} view={view} first={data} load={(offset) => discography(uri, offset)} name={name} />
     </section>
@@ -244,7 +257,7 @@ function Release({ card, artist: artistName }: { card: CardData; artist: string 
     `${card.uri}:${open}:${attempt}`,
   );
   return (
-    <div className={`release ${open ? "open" : ""}`}>
+    <div className={`kit-card release ${open ? "open" : ""}`}>
       <div className="release-head" onClick={() => setOpen(!open)} title={card.title}>
         <span className="release-chevron">{open ? <ChevronDownIcon size={16} /> : <ChevronRightIcon size={16} />}</span>
         <Cover src={card.image} kind={card.kind} className="release-cover" />
@@ -289,29 +302,20 @@ function About({ data }: { data: Data }) {
     <section className={`artist-about ${data.photo ? "with-photo" : ""}`}>
       {data.photo && <img className="about-photo" src={data.photo} alt="" draggable={false} />}
       <div className="about-text">
-        <div className="about-stats">
-          {data.worldRank && (
-            <div className="about-stat">
-              <b>#{data.worldRank}</b>
-              <span>{t("in the world")}</span>
-            </div>
-          )}
-          {data.monthlyListeners !== null && (
-            <div className="about-stat">
-              <b>{formatCount(data.monthlyListeners)}</b>
-              <span>{t("monthly listeners")}</span>
-            </div>
-          )}
-          {data.followers !== null && (
-            <div className="about-stat">
-              <b>{formatCount(data.followers)}</b>
-              <span>{t("followers")}</span>
-            </div>
-          )}
-        </div>
-        {data.bio && <p className="about-bio">{data.bio}</p>}
+        {(data.worldRank || data.monthlyListeners !== null || data.followers !== null) && (
+          <div className="kit-card about-stats">
+            {data.worldRank && <Stat label={t("In the world")} value={`#${data.worldRank}`} />}
+            {data.monthlyListeners !== null && <Stat label={t("Monthly listeners")} value={formatCount(data.monthlyListeners)} />}
+            {data.followers !== null && <Stat label={t("Followers")} value={formatCount(data.followers)} />}
+          </div>
+        )}
+        {data.bio && (
+          <div className="kit-card">
+            <p className="about-bio">{data.bio}</p>
+          </div>
+        )}
         {data.topCities.length > 0 && (
-          <div className="about-cities">
+          <div className="kit-card about-cities">
             <h3>{t("Where people listen")}</h3>
             {data.topCities.map((c) => (
               <div key={`${c.city}:${c.country}`} className="about-city">
