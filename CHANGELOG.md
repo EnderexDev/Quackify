@@ -7,7 +7,13 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Added
+- **home:** a highlight row at the top, with a wide "Continue listening" card and two number cards, "Listened today" and "This week" (seven bars, one per day). Both count what played in Quackify on this computer, inside a playlist, an album, an artist, a podcast or Liked Songs. The row can be hidden in "Customize home".
+
 ### Changed
+- **layout:** the whole main window has a new layout. An icon rail on the left (Home, Search, Explore, Liked Songs, Settings at the bottom) replaces the Home and Explore tabs of the top bar. Your Library, the queue and the player are separate floating panels, and each block of a page is its own card. The top bar shows where you are and a search pill in the middle (Ctrl K). Colors, themes and shortcuts are the same.
+- **layout:** with Your Library collapsed (Ctrl B, or a narrow window), its categories and pinned items move into the icon rail.
+- **pages:** every page (album, playlist, Liked Songs, artist, podcast, episode, song, Your Library, search, Explore, profile, Settings, login) has a big title, pill tabs and filters, and big thin numbers for its counts.
 - **window:** Quackify now draws its own title bar instead of the Windows one. The app's top bar moves the window (a double click maximizes it) and carries its own minimize, maximize and close buttons; the login, loading, web player and error screens have them too. Close still sends Quackify to the tray when that setting is on. The Snap Layouts menu that Windows shows over the maximize button is gone with the old frame.
 
 ### Fixed
