@@ -33,7 +33,7 @@ still is that app (same exe, same start time).
 Usage (build the Dev exe first: npx tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json):
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\window-test.ps1 `
     -Exe <any worktree>\src-tauri\target\debug\quackify.exe [-Port 9333] [-Out <folder>]
-    [-Desktop QuackWindowTest] [-Screens shell,layout,home,collections (or "shell,layout")] [-SkipExtras]
+    [-Desktop QuackWindowTest] [-Screens shell,layout,home,final (or "shell,layout")] [-SkipExtras]
     [-WaitMinutes 20] [-EndLeftover]
   powershell ... -CloseToTrayOff [-SettingsFile "$env:APPDATA\dev.enderex.quackify.dev\settings.json"]
     (the settings file is kept byte for byte, changed for the run, written back and compared by hash)
@@ -78,7 +78,9 @@ param(
   # "browse": the browse pages: the full library page, search, Explore, a genre, Show all and the
   # profile (BrowseRun).
   # "collections": the collection pages (CollectionsRun, window-test-collections.ps1).
-  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "rail", "player", "home", "entry", "settings", "overlays", "browse", "collections"),
+  # "final": every page side by side in the final shell: one title style, one pill height, one card
+  # look, the accent audit, navigation and a playing row (FinalRun, window-test-final.ps1).
+  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "rail", "player", "home", "entry", "settings", "overlays", "browse", "collections", "final"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
   [string]$SettingsFile = "$env:APPDATA\dev.enderex.quackify.dev\settings.json",
@@ -2541,6 +2543,7 @@ JSON.stringify(Object.fromEntries([['jam-pop', '18px'], ['tooltip', '10px'], ['s
     if ($Screens -contains "overlays") { OverlaysRun }
     if ($Screens -contains "browse") { BrowseRun }
     if ($Screens -contains "collections") { . (Join-Path $PSScriptRoot "window-test-collections.ps1"); CollectionsRun }
+    if ($Screens -contains "final") { . (Join-Path $PSScriptRoot "window-test-final.ps1"); FinalRun }
     if (-not $SkipExtras) { ShellExtras }
   }
 } finally {

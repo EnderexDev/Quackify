@@ -252,8 +252,10 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: 3px solid color-mix(in srgb, var(--accent) 20%, transparent);
-  border-top-color: var(--accent);
+  /* White on light glass: the accent stays for what plays, the main play and the heart (layout
+     spec "Layout novo"). The splash keeps its own accent ring (.splash-ring). */
+  border: 3px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-top-color: var(--text);
   animation: spin 0.8s linear infinite;
 }
 

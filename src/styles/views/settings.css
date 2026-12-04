@@ -120,6 +120,14 @@
   pointer-events: none;
 }
 
+/* The choices at the pills' height: 24px buttons in the control's 3px padding make 30, like the
+   filter pills and the library's views on every other page. */
+.settings .seg-btn {
+  height: 24px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
