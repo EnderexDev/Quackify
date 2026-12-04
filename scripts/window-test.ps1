@@ -80,6 +80,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
+# With -File, "-Screens a,b" arrives as one string: split it.
+$Screens = @($Screens | % { $_ -split "," } | ? { $_ })
 # Windows PowerShell leaves $PSScriptRoot empty in parameter defaults: the folder is worked out here.
 if (-not $Out) { $Out = Join-Path (Split-Path $PSScriptRoot -Parent) "shots\window-test" }
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -986,9 +988,9 @@ JSON.stringify((() => {
 
   # The kit's shadow colour as the page resolves it, and a rect helper, for the probes below.
   $script:kitJs = @'
-const kitShadow = (() => { const d = document.createElement('div'); d.style.color = 'var(--kit-shadow-color)'; document.body.appendChild(d); const c = getComputedStyle(d).color; d.remove(); return c; })();
-const box = (e) => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
-const kitLook = (e, pseudo) => { if (!e) return null; const s = getComputedStyle(e, pseudo || null); return { radius: s.borderTopLeftRadius, shadow: s.boxShadow, kit: s.boxShadow.includes(kitShadow) && s.boxShadow.includes('0px 10px 30px') }; };
+var kitShadow = (() => { const d = document.createElement('div'); d.style.color = 'var(--kit-shadow-color)'; document.body.appendChild(d); const c = getComputedStyle(d).color; d.remove(); return c; })();
+var box = (e) => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
+var kitLook = (e, pseudo) => { if (!e) return null; const s = getComputedStyle(e, pseudo || null); return { radius: s.borderTopLeftRadius, shadow: s.boxShadow, kit: s.boxShadow.includes(kitShadow) && s.boxShadow.includes('0px 10px 30px') }; };
 '@
 
   # The commands an entry screen's buttons send, all held back.
@@ -1051,7 +1053,7 @@ JSON.stringify((() => {
     $n = Eval "__qtCalls.length"
     Eval $js | Out-Null
     Start-Sleep -Milliseconds $waitMs
-    Eval "JSON.stringify(__qtCalls.slice($n).map((c, i) => c + ' ' + (__qtBodies[$n + i] || '').slice(0, 160)))" | ConvertFrom-Json
+    Eval "JSON.stringify(__qtCalls.slice($n).map((c, i) => c + ' ' + (__qtBodies[$n + i] || '').slice(0, 600)))" | ConvertFrom-Json
   }
   function Called($calls, [string]$cmd) { [bool](@($calls | ? { $_ -like "$cmd*" }).Count) }
 
@@ -1097,14 +1099,12 @@ JSON.stringify((() => {
     $c = Act "$btn.find((b) => /pasta de logs/.test(b.textContent)).click()"
     Check "entry" "crash: Open log folder" (Called $c "logs_open_folder") ($c -join " | ")
     Act "$btn.find((b) => /Copiar/.test(b.textContent)).click()" | Out-Null
-    $copied = Eval "JSON.stringify({ text: window.__qtCopied || null, toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' / ') })" | ConvertFrom-Json
-    Check "entry" "crash: Copy details" ($copied.text -and $copied.toast -match "Detalhes copiados") "copied '$($copied.text)', toast '$($copied.toast)'"
-    $toast = Eval ($script:kitJs + "JSON.stringify(kitLook(document.querySelector('.toast')))") | ConvertFrom-Json
-    Check "entry" "toast: kit radius and shadow" ($toast.radius -eq "18px" -and $toast.kit) "radius $($toast.radius), $($toast.shadow)"
-    Shot "entry-crash-1280-dark-toast"
-    Eval "$btn.find((b) => /Recarregar/.test(b.textContent)).click()" | Out-Null
+    # The crash screen has no toast host (the app's tree is what broke): the copied text is the proof.
+    $copied = Eval "window.__qtCopied || null"
+    Check "entry" "crash: Copy details" ([bool]$copied) "copied '$copied'"
+    Eval "window.__qtMark = 1; $btn.find((b) => /Recarregar/.test(b.textContent)).click()" | Out-Null
     Start-Sleep -Milliseconds 800
-    Check "entry" "crash: Reload reloads" (WaitFor "!!document.querySelector('.crash .crash-card') && __qtCalls.length < 6" 15) "the page loaded again (the recorder fresh)"
+    Check "entry" "crash: Reload reloads" (WaitFor "!window.__qtMark && !!document.querySelector('.crash .crash-card')" 15) "a new page (the mark gone), on the crash screen again"
     # The profile's web player choice as it was.
     $restore = if ($null -eq $kept) { "localStorage.removeItem('webPlayer')" } else { "localStorage.setItem('webPlayer', '$kept')" }
     Eval $restore | Out-Null
@@ -1216,6 +1216,8 @@ JSON.stringify((() => {
     $c = Act "$q('.settings-stat-row .pill-button').click()" 1200
     $after = Eval "JSON.stringify({ stat: $q('.settings-cache-stat').textContent, disabled: $q('.settings-stat-row .pill-button').disabled, toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' / ') })" | ConvertFrom-Json
     Check "settings" "Clear cache: number and toast" ((Called $c "settings_clear_cache") -and $after.stat -match "0\s*MB" -and $after.disabled -and $after.toast -match "Cache limpo") "calls: $($c -join ' | '); stat '$($after.stat)', button disabled $($after.disabled), toast '$($after.toast)'"
+    $toast = Eval ($script:kitJs + "JSON.stringify(kitLook(document.querySelector('.toast')))") | ConvertFrom-Json
+    Check "overlays" "toast: kit radius and shadow" ($toast.radius -eq "18px" -and $toast.kit) "radius $($toast.radius), $($toast.shadow)"
     Shot "settings-1280-dark-cleared"
     # The lyrics choice (a segmented pill) moves and comes back; the karaoke switch goes on and off.
     $seg = "[...document.querySelectorAll('#settings-appearance .kit-seg')].find((s) => s.getAttribute('aria-label') === 'Letra no player')"

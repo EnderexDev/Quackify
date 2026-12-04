@@ -537,9 +537,16 @@ function SettingsIndex() {
   // The section clicked stays lit while it is on screen: in a tall window the page cannot
   // scroll far enough to bring a short section at the end to the top.
   const picked = useRef<string | null>(null);
+  // Whether the smooth scroll has brought the picked section into view yet: on its way there it
+  // is still below the panel, which must not unpick it.
+  const reached = useRef(false);
   useEffect(() => {
     const main = document.querySelector<HTMLElement>(".main");
     if (!main) return;
+    // The person scrolling by hand takes over from a click still on its way.
+    const takeOver = () => {
+      if (!reached.current) picked.current = null;
+    };
     const update = () => {
       // The last section whose top has come within 120px of the panel's top.
       const line = main.getBoundingClientRect().top + 120;
@@ -551,13 +558,22 @@ function SettingsIndex() {
       const box = main.getBoundingClientRect();
       const pickedEl = picked.current ? document.getElementById(`settings-${picked.current}`) : null;
       const pickedTop = pickedEl?.getBoundingClientRect().top;
-      if (pickedTop !== undefined && pickedTop >= box.top - 4 && pickedTop < box.bottom - 40) at = picked.current!;
+      if (pickedTop !== undefined && pickedTop >= box.top - 4 && pickedTop < box.bottom - 40) {
+        reached.current = true;
+        at = picked.current!;
+      } else if (picked.current && !reached.current) at = picked.current;
       else picked.current = null;
       setActive(at);
     };
     update();
     main.addEventListener("scroll", update, { passive: true });
-    return () => main.removeEventListener("scroll", update);
+    main.addEventListener("wheel", takeOver, { passive: true });
+    main.addEventListener("pointerdown", takeOver);
+    return () => {
+      main.removeEventListener("scroll", update);
+      main.removeEventListener("wheel", takeOver);
+      main.removeEventListener("pointerdown", takeOver);
+    };
   }, []);
   return (
     <nav className="settings-index kit-panel" aria-label={t("Settings sections")}>
@@ -568,6 +584,7 @@ function SettingsIndex() {
           aria-current={active === s.id ? "true" : undefined}
           onClick={() => {
             picked.current = s.id;
+            reached.current = false;
             setActive(s.id);
             document.getElementById(`settings-${s.id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
           }}
