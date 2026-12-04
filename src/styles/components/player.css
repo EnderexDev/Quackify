@@ -466,6 +466,16 @@
     grid-template-columns: minmax(160px, 1fr) minmax(240px, 1.6fr) auto;
   }
 
+  /* The 72px row: the buttons (40) and a shorter bar fit with room above and below (40 + 6 + 26
+     left the bar's box past the panel's edge). */
+  .playerbar .pb-center {
+    gap: 4px;
+  }
+
+  .playerbar .progress {
+    height: 20px;
+  }
+
   .lyrics-pop {
     right: -60px;
   }
