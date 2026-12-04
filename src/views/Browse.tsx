@@ -30,8 +30,10 @@ export function BrowseAll() {
   if (error) return <p className="muted">{t("Could not load Browse all.")}</p>;
   if (!data) return <div className="spinner" />;
   return (
-    <section className="browse-all">
-      <h2>{t("Browse all")}</h2>
+    <section className="browse-all category-card kit-card">
+      <div className="shelf-head">
+        <h2>{t("Browse all")}</h2>
+      </div>
       <div className="category-grid">
         {data.map((c) => (
           <CategoryTile key={c.uri} c={c} />
@@ -50,11 +52,15 @@ export function ExploreView() {
   const chips = MOOD_CHIPS.map((uri) => data.find((c) => c.uri === uri)).filter((c): c is Category => !!c);
   return (
     <div className="page explore">
-      <h1 className="page-title">{t("Explore")}</h1>
+      <header className="view-head">
+        <h1 className="kit-title view-title">
+          {t("Explore")} <span className="kit-dim">{t("genres and moods")}</span>
+        </h1>
+      </header>
       {chips.length > 0 && (
-        <div className="mood-chips">
+        <div className="mood-chips view-pills">
           {chips.map((c) => (
-            <button key={c.uri} className="chip" onClick={() => nav.open(c.uri)}>
+            <button key={c.uri} className="kit-pill" onClick={() => nav.open(c.uri)}>
               {c.title}
             </button>
           ))}
@@ -67,12 +73,12 @@ export function ExploreView() {
   );
 }
 
-/** A section of tiles: one row, and every tile with "Show all". */
+/** A section of tiles in a floating card: one row, and every tile with "Show all". */
 function CategorySection({ title, tiles }: { title: string; tiles: Category[] }) {
   const [all, setAll] = useState(false);
   if (!tiles.length) return null;
   return (
-    <section className="shelf">
+    <section className="shelf category-card kit-card">
       <div className="shelf-head">
         <h2>{title}</h2>
         <button className="link show-all" onClick={() => setAll((v) => !v)}>
@@ -88,7 +94,8 @@ function CategorySection({ title, tiles }: { title: string; tiles: Category[] })
   );
 }
 
-/** A genre or mood: a band in its color with its cover tilted, then its rows. */
+/** A genre or mood: a band in its color with its cover tilted (its title, and dimmed the Explore
+ * section it is in), then its rows. */
 export function BrowseView({ uri }: { uri: string }) {
   const nav = useNav();
   const { data, error, loading, retry } = useAsync(() => browsePage(uri), uri);
@@ -100,7 +107,9 @@ export function BrowseView({ uri }: { uri: string }) {
   return (
     <div className="page browse">
       <header className="genre-band" style={{ ["--tint" as string]: tile?.color ?? "#3a3a3a" }}>
-        <h1 className="page-title">{data.title}</h1>
+        <h1 className="kit-title">
+          {data.title} <span className="kit-dim">{BROWSE_GROUPS.find((g) => g.id === browseGroup(uri))?.title}</span>
+        </h1>
         {tile?.image && <img className="genre-art" src={tile.image} alt="" draggable={false} />}
       </header>
       {data.sections.map((s, i) => (

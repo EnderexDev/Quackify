@@ -1,15 +1,5 @@
-/* Search tabs, profiles */
-
-.search-tabs {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 14px 24px;
-  background: var(--panel);
-}
+/* Profiles: the photo, the name as the big title, the counts as big thin numbers and Follow, in
+   one floating card with the menu in its corner button; then the shelves. */
 
 .user-link {
   display: flex;
@@ -24,54 +14,53 @@
   background: var(--panel-2);
 }
 
-/* The account's colour glow behind the header, as on the other pages. */
-.profile {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--aura) 45%, transparent) 0, transparent 420px);
-}
-
 .profile-hero {
   display: flex;
   align-items: center;
-  gap: 28px;
-  padding: 8px 0 28px;
+  flex-wrap: wrap;
+  gap: 18px 28px;
+  margin: 10px 0 26px;
+  /* The right side leaves room for the corner button. */
+  padding: 24px 56px 24px 24px;
 }
 
 .profile-text {
+  flex: 1 1 260px;
   min-width: 0;
+}
+
+.profile-name {
+  margin: 6px 0 18px;
+}
+
+.profile-stats {
+  margin-bottom: 18px;
 }
 
 .profile-actions {
   display: flex;
   align-items: center;
   gap: 14px;
-  margin-top: 14px;
 }
 
-/* 150px at the Figma's 1280, growing with the window. */
+/* 120px at 1280, growing with the window. The letter of a profile with no photo sits on light
+   glass: the yellow is kept for what plays, the main play and the heart. */
 .profile-hero .avatar,
 .profile-avatar {
-  width: clamp(150px, 12vw, 260px);
-  height: clamp(150px, 12vw, 260px);
+  width: clamp(120px, 11vw, 200px);
+  height: clamp(120px, 11vw, 200px);
   flex: none;
   border-radius: 50%;
   object-fit: cover;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   display: grid;
   place-items: center;
-  font-size: 64px;
-  font-weight: 800;
-  background: var(--accent);
-  color: var(--on-accent);
+  font-size: 54px;
+  font-weight: 600;
+  background: var(--surface-3);
+  color: var(--text);
 }
 
-.profile-name {
-  font-size: clamp(40px, 3.6vw, 72px);
-  font-weight: 800;
-  letter-spacing: -1px;
-  line-height: 1.05;
-  margin: 6px 0 10px;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+.profile-none {
+  margin: 0;
 }

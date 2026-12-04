@@ -100,14 +100,10 @@ export default {
   "Profiles": "Perfis",
   "Top result": "Melhor resultado",
   "Clear recent searches": "Limpar buscas recentes",
-  "No results for “{term}”.": "Nada encontrado pra “{term}”.",
+  "Results for": "Resultados pra",
 
   // Profile
-  "{n} public playlist": "{n} playlist pública",
-  "{n} public playlists": "{n} playlists públicas",
-  "{n} follower": "{n} seguidor",
-  "{n} followers": "{n} seguidores",
-  "{n} following": "{n} seguindo",
+  "Followers": "Seguidores",
   "Copy profile link": "Copiar link do perfil",
   "Top artists this month": "Top artistas do mês",
   "Top tracks this month": "Top músicas do mês",
@@ -119,5 +115,6 @@ export default {
 
   // Explore and Browse all
   "Browse all": "Navegar por todas as seções",
+  "genres and moods": "gêneros e humores",
   "Could not load Browse all.": "Não deu pra carregar as seções.",
 };

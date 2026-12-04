@@ -7,6 +7,7 @@ import type { TopContent } from "../api/types";
 import { Shelf } from "../components/Card";
 import { useContextMenu } from "../components/ContextMenu";
 import { copy, webLink } from "../components/menus";
+import { MoreIcon } from "../components/icons";
 import { TrackList } from "../components/TrackList";
 import { toast } from "../state/toast";
 import { formatCount } from "../util/format";
@@ -45,24 +46,33 @@ export function ProfileView({ uri }: { uri: string }) {
     }
   };
 
+  // The counts as big thin numbers with a small label (public playlists only when there are some).
   const stats = [
-    p.playlistCount > 0 &&
-      (p.playlistCount === 1 ? t("{n} public playlist", { n: formatCount(p.playlistCount) }) : t("{n} public playlists", { n: formatCount(p.playlistCount) })),
-    p.followers === 1 ? t("{n} follower", { n: formatCount(p.followers) }) : t("{n} followers", { n: formatCount(p.followers) }),
-    t("{n} following", { n: formatCount(p.following) }),
-  ].filter(Boolean);
+    ...(p.playlistCount > 0 ? [{ label: t("Public playlists"), value: p.playlistCount }] : []),
+    { label: t("Followers"), value: p.followers },
+    { label: t("Following"), value: p.following },
+  ];
 
   const copyLink = () => copy(webLink(p.uri));
   const shownTracks = top ? (allTracks ? top.tracks : top.tracks.slice(0, 5)) : [];
 
   return (
     <div className="page profile">
-      <header className="profile-hero">
+      {/* The profile in a floating card: the photo, the name as the big title, the counts, Follow
+          (or Copy profile link on yours), and the menu in the card's corner button. */}
+      <header className="profile-hero kit-card">
         {p.image ? <img className="profile-avatar" src={p.image} alt="" /> : <span className="profile-avatar">{p.name.slice(0, 1).toUpperCase()}</span>}
         <div className="profile-text">
           <span className="hero-kind">{t("Profile")}</span>
-          <h1 className="profile-name">{p.name}</h1>
-          <p className="muted">{stats.join(" • ")}</p>
+          <h1 className="kit-title view-title profile-name">{p.name}</h1>
+          <div className="view-stats profile-stats">
+            {stats.map((s) => (
+              <div key={s.label} className="kit-stat">
+                <span className="kit-stat-label">{s.label}</span>
+                <span className="kit-stat-value">{formatCount(s.value)}</span>
+              </div>
+            ))}
+          </div>
           <div className="profile-actions">
             {p.isMe ? (
               <button className="pill-button" onClick={copyLink}>
@@ -73,16 +83,16 @@ export function ProfileView({ uri }: { uri: string }) {
                 {following ? t("Following") : t("Follow")}
               </button>
             )}
-            <button
-              className="more-btn"
-              aria-label={t("More options for {name}", { name: p.name })}
-              title={t("More options")}
-              onClick={(e) => openMenu(e, [{ label: t("Copy profile link"), onClick: copyLink }])}
-            >
-              •••
-            </button>
           </div>
         </div>
+        <button
+          className="kit-corner-btn"
+          aria-label={t("More options for {name}", { name: p.name })}
+          title={t("More options")}
+          onClick={(e) => openMenu(e, [{ label: t("Copy profile link"), onClick: copyLink }])}
+        >
+          <MoreIcon size={16} />
+        </button>
       </header>
       {top && top.artists.length > 0 && <Shelf title={t("Top artists this month")} note={t("only you see this")} cards={top.artists} />}
       {top && top.tracks.length > 0 && (
@@ -108,7 +118,7 @@ export function ProfileView({ uri }: { uri: string }) {
       )}
       <Shelf title={t("Public playlists")} cards={p.playlists} />
       <Shelf title={p.isMe ? t("Recently played artists") : t("Artists they played lately")} cards={p.recentArtists} />
-      {p.playlists.length === 0 && p.recentArtists.length === 0 && !top && <p className="muted">{t("Nothing public here yet.")}</p>}
+      {p.playlists.length === 0 && p.recentArtists.length === 0 && !top && <p className="muted profile-none kit-card">{t("Nothing public here yet.")}</p>}
     </div>
   );
 }
