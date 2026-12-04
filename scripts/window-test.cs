@@ -136,7 +136,7 @@ public static class QW
         return true;
     }
 
-    public static void CloseDesk() { if (desk != IntPtr.Zero) { CloseDesktop(desk); desk = IntPtr.Zero; } }
+    public static void CloseDesk() { if (desk != IntPtr.Zero) { CloseDesktop(desk); desk = IntPtr.Zero; } DeskName = null; }
 
     /// Runs f on a thread of the test desktop (when there is one), as user32 expects of a caller
     /// that talks to that desktop's windows.
@@ -164,6 +164,7 @@ public static class QW
         si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
         if (DeskName != null) si.lpDesktop = "WinSta0\\" + DeskName;
         PROCESS_INFORMATION pi;
+        exe = System.IO.Path.GetFullPath(exe);
         var cmd = new StringBuilder("\"" + exe + "\" " + args);
         if (!CreateProcessW(null, cmd, IntPtr.Zero, IntPtr.Zero, false, 0, IntPtr.Zero,
                 System.IO.Path.GetDirectoryName(exe), ref si, out pi))
@@ -208,7 +209,15 @@ public static class QW
     public static int[] Rect(IntPtr h) { return On(() => { RECT r; GetWindowRect(h, out r); return new[] { r.L, r.T, r.R, r.B }; }); }
 
     /// The visible frame (DWM extended frame bounds), without the invisible resize margin.
-    public static int[] FrameRect(IntPtr h) { return On(() => { RECT r; DwmGetWindowAttribute(h, 9, out r, 16); return new[] { r.L, r.T, r.R, r.B }; }); }
+    public static int[] FrameRect(IntPtr h)
+    {
+        return On(() => {
+            RECT r;
+            int hr = DwmGetWindowAttribute(h, 9, out r, 16);
+            if (hr != 0) throw new Exception(string.Format("DwmGetWindowAttribute failed: 0x{0:X8}", hr));
+            return new[] { r.L, r.T, r.R, r.B };
+        });
+    }
 
     public static int[] ClientRect(IntPtr h)
     {
@@ -287,47 +296,61 @@ public static class QW
     }
 }
 
-/// One DevTools session over a websocket: commands answered by id, events kept apart.
+/// One DevTools session over a websocket: commands answered by id; events are read and dropped.
+/// After a timeout the session is closed: the receive still pending on the socket would make the
+/// next one throw, and its late answer would be read as another command's.
 public class Cdp : IDisposable
 {
     readonly ClientWebSocket ws = new ClientWebSocket();
     int next = 0;
-    public readonly List<string> Events = new List<string>();
+    bool broken = false;
 
     public Cdp(string url)
     {
         ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(10);
-        try { ws.ConnectAsync(new Uri(url), CancellationToken.None).Wait(10000); }
-        catch (AggregateException e) { throw new Exception("DevTools websocket " + url + ": " + e.GetBaseException().Message); }
-        if (ws.State != WebSocketState.Open) throw new Exception("DevTools websocket did not open: " + url);
+        // Cancelled after 10 s, and the socket let go before any error leaves.
+        using (var cts = new CancellationTokenSource(10000))
+        {
+            try { ws.ConnectAsync(new Uri(url), cts.Token).Wait(); }
+            catch (AggregateException e) { Dispose(); throw new Exception("DevTools websocket " + url + ": " + e.GetBaseException().Message); }
+        }
+        if (ws.State != WebSocketState.Open) { Dispose(); throw new Exception("DevTools websocket did not open: " + url); }
     }
 
-    /// Sends method with params (a JSON object, or null) and returns the raw JSON answer.
+    /// Sends method with params (a JSON object; null or empty for none) and returns the raw JSON answer.
     public string Send(string method, string paramsJson, int timeoutMs = 20000)
     {
+        if (broken) throw new Exception("DevTools: the session ended after a timeout; connect again");
         int id = ++next;
-        string msg = "{\"id\":" + id + ",\"method\":\"" + method + "\",\"params\":" + (paramsJson ?? "{}") + "}";
+        string msg = "{\"id\":" + id + ",\"method\":\"" + method + "\",\"params\":" + (string.IsNullOrWhiteSpace(paramsJson) ? "{}" : paramsJson) + "}";
         var bytes = Encoding.UTF8.GetBytes(msg);
         ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None).Wait();
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         var buf = new byte[1 << 16];
         while (DateTime.UtcNow < deadline)
         {
-            var sb = new StringBuilder();
+            // Bytes first, decoded once: a character split between two reads stays whole.
+            var whole = new System.IO.MemoryStream();
             WebSocketReceiveResult res;
             do
             {
                 var task = ws.ReceiveAsync(new ArraySegment<byte>(buf), CancellationToken.None);
                 if (!task.Wait(deadline - DateTime.UtcNow > TimeSpan.Zero ? deadline - DateTime.UtcNow : TimeSpan.Zero))
-                    throw new Exception("DevTools: no answer to " + method);
+                    return Fail(method);
                 res = task.Result;
-                sb.Append(Encoding.UTF8.GetString(buf, 0, res.Count));
+                whole.Write(buf, 0, res.Count);
             } while (!res.EndOfMessage);
-            string text = sb.ToString();
+            string text = Encoding.UTF8.GetString(whole.ToArray());
             if (text.StartsWith("{\"id\":" + id + ",")) return text;
-            Events.Add(text);
         }
-        throw new Exception("DevTools: no answer to " + method);
+        return Fail(method);
+    }
+
+    string Fail(string method)
+    {
+        broken = true;
+        try { ws.Abort(); } catch { }
+        throw new Exception("DevTools: no answer to " + method + " (session closed)");
     }
 
     public void Dispose() { try { ws.Abort(); ws.Dispose(); } catch { } }
