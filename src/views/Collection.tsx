@@ -17,10 +17,11 @@ import { useNav } from "../state/nav";
 import { usePlayerNow, usePlayerSelect } from "../state/player";
 import { notifyLibraryChanged } from "../state/saved";
 import { notify, toast } from "../state/toast";
-import { formatCount, formatLength } from "../util/format";
+import { formatCount } from "../util/format";
 import { kindLabel } from "../util/kinds";
 import { useAsync } from "../util/useAsync";
 import { Empty, Failed, Loading } from "./common";
+import { LengthStat, PageHead, Stat } from "./pageHead";
 
 type Sort = "custom" | "added" | "title" | "artist" | "album" | "duration";
 
@@ -242,69 +243,73 @@ function Loaded({ first }: { first: Data }) {
       : [];
   const color = first.color ?? "#3a3a3a";
 
+  const songs = first.total - removed;
+
   return (
     <div className="page collection" style={{ ["--tint" as string]: color }}>
-      <header className={`hero ${first.kind === "album" ? "big" : ""}`}>
-        <Cover src={first.image} kind={first.kind} shaped className="hero-cover" />
-        <div className="hero-text">
-          <span className="hero-kind">{kindLabel(first)}</span>
-          <h1
-            className={`hero-title ${title.length > 28 ? "long" : ""} ${own ? "editable" : ""}`}
-            onClick={() => own && setDialog("edit")}
-            title={own ? t("Edit details") : undefined}
-          >
-            {title}
-          </h1>
-          {first.kind === "playlist" && description && <p className="hero-desc">{description}</p>}
-          <p className="hero-meta">
-            {first.ownerImage && <Cover src={first.ownerImage} kind={first.kind === "album" ? "artist" : "user"} className="hero-owner-image" />}
-            {[
-              first.owner &&
-                (first.ownerUri ? (
-                  <a key="o" className="hero-owner" onClick={() => nav.open(first.ownerUri!)}>
+      <PageHead
+        cover={<Cover src={first.image} kind={first.kind} shaped className="head-cover" />}
+        kind={kindLabel(first)}
+        title={
+          <>
+            <span
+              className={own ? "editable" : undefined}
+              onClick={() => own && setDialog("edit")}
+              title={own ? t("Edit details") : undefined}
+            >
+              {title}
+            </span>
+            {first.owner && (
+              <span className="kit-dim head-dim">
+                {first.ownerImage && <Cover src={first.ownerImage} kind={first.kind === "album" ? "artist" : "user"} className="head-owner-image" />}
+                {first.ownerUri ? (
+                  <a className="head-link" onClick={() => nav.open(first.ownerUri!)}>
                     {first.owner}
                   </a>
                 ) : (
-                  <b key="o">{first.owner}</b>
-                )),
-              first.kind === "album" && first.description,
-              first.total - removed === 1 ? t("1 song") : t("{n} songs", { n: formatCount(first.total - removed) }),
-              totalMs > 0 && formatLength(totalMs),
-            ]
-              .filter(Boolean)
-              .map((x, i) => (
-                <span key={i}>
-                  {i > 0 && " • "}
-                  {x}
-                </span>
-              ))}
-          </p>
-          {guests.length > 0 && (
-            <div className="hero-guests">
-              {guests.map((g) => (
-                <button key={g.uri} className="chip" onClick={() => nav.open(g.uri)}>
-                  {t("with {name}", { name: g.name })}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </header>
-      <div className="actions">
-        <PlayButton size={56} playing={isCurrent && playing} onClick={playList} />
-        <button
-          className={`icon-btn big ${shuffle ? "on" : ""}`}
-          onClick={() => getPlayer().setShuffle(!shuffle)}
-          aria-label={shuffle ? t("Disable shuffle") : t("Enable shuffle")}
-          title={shuffle ? t("Disable shuffle") : t("Enable shuffle")}
-        >
-          <ShuffleIcon size={28} />
-        </button>
-        {(first.kind === "album" || (first.kind === "playlist" && !own)) && <SaveButton uri={uri} kind={first.kind} />}
-        <button className="more-btn" aria-label={t("More options for {name}", { name: title })} title={t("More options")} onClick={openMore}>
-          •••
-        </button>
-        {listTools && (
+                  first.owner
+                )}
+              </span>
+            )}
+          </>
+        }
+        long={title.length + first.owner.length > 34}
+        stats={
+          <>
+            <Stat label={songs === 1 ? t("Song") : t("Songs")} value={formatCount(songs)} />
+            {totalMs > 0 && <LengthStat label={t("Duration")} ms={totalMs} />}
+          </>
+        }
+        more={{ label: t("More options for {name}", { name: title }), onClick: openMore }}
+        actions={
+          <>
+            <PlayButton size={56} playing={isCurrent && playing} onClick={playList} />
+            <button
+              className={`icon-btn big ${shuffle ? "on" : ""}`}
+              onClick={() => getPlayer().setShuffle(!shuffle)}
+              aria-label={shuffle ? t("Disable shuffle") : t("Enable shuffle")}
+              title={shuffle ? t("Disable shuffle") : t("Enable shuffle")}
+            >
+              <ShuffleIcon size={28} />
+            </button>
+            {(first.kind === "album" || (first.kind === "playlist" && !own)) && <SaveButton uri={uri} kind={first.kind} />}
+          </>
+        }
+      >
+        {first.kind === "playlist" && description && <p className="head-desc">{description}</p>}
+        {first.kind === "album" && first.description && <p className="head-meta">{first.description}</p>}
+        {guests.length > 0 && (
+          <div className="head-chips">
+            {guests.map((g) => (
+              <button key={g.uri} className="chip" onClick={() => nav.open(g.uri)}>
+                {t("with {name}", { name: g.name })}
+              </button>
+            ))}
+          </div>
+        )}
+      </PageHead>
+      {listTools && (
+        <div className="page-bar">
           <div className="list-tools">
             <label className="list-sort-pill">
               <SortIcon size={14} />
@@ -332,8 +337,8 @@ function Loaded({ first }: { first: Data }) {
               />
             </label>
           </div>
-        )}
-      </div>
+        </div>
+      )}
       {loadingForView && (
         <div className="more">
           <div className="spinner small" />
