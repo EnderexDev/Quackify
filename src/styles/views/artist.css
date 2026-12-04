@@ -82,11 +82,10 @@
   }
 }
 
-/* The corner button over the photo: glass, so it reads on any picture. */
+/* The corner button over the photo: dark glass with no blur (no blur inside the page column,
+   04/12/26), dark enough that its white icon keeps 3.4:1 over a white photo. */
 .artist-hero:not(.no-photo) .artist-more {
-  background: rgba(0, 0, 0, 0.32);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: rgba(0, 0, 0, 0.45);
   z-index: 1;
 }
 

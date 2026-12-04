@@ -71,7 +71,7 @@ param(
   # "layout": the main window's layout (LayoutRun), apart from the title bar checks.
   # "rail": the rail's pinned covers and their open ring (RailRingRun).
   # "player": the player with a fake song, episode and other device playing (PlayerRun).
-  # "blur": a measurement, not in the default list: the frame cost of blurred cards (BlurRun).
+  # "blur": a measurement, not in the default list: the frame cost of blurred cards, and the app as shipped (BlurRun).
   # "home": the Home page over a faked local history (HomeRun).
   # "entry", "settings", "overlays": the entry screens, Settings and the overlays in the new layout
   # (EntryRun, SettingsRun, OverlaysRun), both themes, 1280x800 and 960x620.
@@ -757,9 +757,9 @@ JSON.stringify((() => {
 "@ | ConvertFrom-Json
     Check "shell" "kit buttons without a reset" ($raw.btn -eq "30x30" -and $raw.pill -eq 30) "window button $($raw.btn), pill height $($raw.pill)"
     Check "shell" "kit layout pieces without a reset" ($raw.rail -eq "64" -and $raw.item -eq "42x42" -and $raw.corner -eq "28x28" -and $raw.card -eq "200" -and $raw.seg -match "^97x(2[4-9]|3[0-2])$") "rail $($raw.rail) wide, item $($raw.item), corner $($raw.corner), card $($raw.card) wide, segment $($raw.seg)"
-    # A kit card takes the same glass blur as the panels (tokens.css; --kit-card-blur can drop it).
+    # The panels keep the glass blur, a kit card has none (tokens.css, --kit-card-blur, 04/12/26).
     $bl = Eval "JSON.stringify((() => { const c = document.createElement('div'); c.className = 'kit-card'; document.body.appendChild(c); const r = { card: getComputedStyle(c).backdropFilter, rail: getComputedStyle(document.querySelector('.rail')).backdropFilter }; c.remove(); return r; })())" | ConvertFrom-Json
-    Check "shell" "kit card blurred like the panels" ($bl.card -match "blur" -and $bl.card -eq $bl.rail) "card $($bl.card), rail $($bl.rail)"
+    Check "shell" "kit card unblurred, panels blurred" ($bl.card -eq "none" -and $bl.rail -match "blur") "card $($bl.card), rail $($bl.rail)"
 
     SetWidth 960
     Fit "shell" ".topbar"
@@ -1830,7 +1830,8 @@ JSON.stringify((() => {
     $blurOff = "-webkit-backdrop-filter: none !important; backdrop-filter: none !important;"
     $all = ".card, .tracklist, .kit-card, .state-card, .main .shelf"
     $blocks = ".main .shelf, .main .tracklist, .main .kit-card, .main .state-card"
-    $css = @{ cards = "$all { $blurOff } .card, .tracklist, .kit-card, .state-card { $blurOn }"; blocks = "$all { $blurOff } $blocks { $blurOn }"; none = "$all { $blurOff }" }
+    # shipped: no override, the app's own stylesheets (it should read like none).
+    $css = @{ cards = "$all { $blurOff } .card, .tracklist, .kit-card, .state-card { $blurOn }"; blocks = "$all { $blurOff } $blocks { $blurOn }"; none = "$all { $blurOff }"; shipped = "" }
     $pages = [ordered]@{ home = (RailJs $RAIL.home); liked = (RailJs $RAIL.liked) }
     $rows = @()
     foreach ($p in $pages.Keys) {
@@ -1839,7 +1840,7 @@ JSON.stringify((() => {
       $what = Eval "JSON.stringify({ cards: document.querySelectorAll('.main .card').length, rows: document.querySelectorAll('.main .track-row:not(.track-head)').length, lists: document.querySelectorAll('.main .tracklist').length, kit: document.querySelectorAll('.main .kit-card').length, blocks: document.querySelectorAll('$blocks').length })"
       "  $p : $what"
       foreach ($round in 1, 2) {
-        foreach ($mode in "cards", "blocks", "none") {
+        foreach ($mode in "cards", "blocks", "none", "shipped") {
           Eval "$style.textContent = '$($css[$mode])'" | Out-Null
           Start-Sleep -Milliseconds 800
           $pids = @($script:procId) + @(Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | ? { $_.CommandLine -like "*$profileDir*" } | % { [int]$_.ProcessId })

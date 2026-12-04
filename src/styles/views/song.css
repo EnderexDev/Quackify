@@ -65,18 +65,17 @@
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
 }
 
-/* The corner button sits on the cover's corner: glass, so it reads on any picture. */
+/* The corner button sits on the cover's corner: dark glass with no blur (no blur inside the page
+   column, 04/12/26), dark enough that its white icon keeps 3.4:1 over a white cover. */
 .song-more {
-  background: rgba(0, 0, 0, 0.32);
+  background: rgba(0, 0, 0, 0.45);
   color: #fff;
   border-color: rgba(255, 255, 255, 0.28);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
   z-index: 1;
 }
 
 .song-more:hover {
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.6);
   color: #fff;
 }
 

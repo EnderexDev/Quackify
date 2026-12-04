@@ -22,8 +22,8 @@
   border-radius: var(--kit-r-card);
   border: 1px solid var(--line);
   background: var(--glass);
-  -webkit-backdrop-filter: var(--blur);
-  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--kit-card-blur, var(--blur));
+  backdrop-filter: var(--kit-card-blur, var(--blur));
   box-shadow: 0 10px 30px var(--kit-shadow-color);
 }
 

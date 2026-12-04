@@ -18,7 +18,10 @@
   align-items: start;
 }
 
+/* A panel inside the page column: no blur, like the page cards (tokens.css, --kit-card-blur). */
 .settings-index {
+  -webkit-backdrop-filter: var(--kit-card-blur, var(--kit-blur, none));
+  backdrop-filter: var(--kit-card-blur, var(--kit-blur, none));
   position: sticky;
   top: 0;
   display: flex;

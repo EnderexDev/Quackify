@@ -118,7 +118,20 @@ $script:finAudit = @'
     const wideBg = []; for (let x = tabs; x && x !== main; x = x.parentElement) { const xs = getComputedStyle(x), xb = x.getBoundingClientRect(); if (xb.width >= M.width - 20 && (nums(xs.backgroundColor)[3] ?? 1) > 0 && key(xs.backgroundColor)) wideBg.push(name(x)); for (const ps of ['::before', '::after']) { const q = getComputedStyle(x, ps); if (q.content !== 'none' && key(q.backgroundColor) && xb.width >= M.width - 20) wideBg.push(name(x) + ps); } }
     band = { w: Math.round(b.width), col: Math.round(M.width), radius: s.borderTopLeftRadius, bg: s.backgroundColor, wide: wideBg };
   }
+  // No blur inside the page column (04/12/26): every element under .main and its ::before and
+  // ::after, shown or not. The panels outside it keep theirs: the rail always, the library and the
+  // queue when they show.
+  const inMain = [...main.querySelectorAll('*')];
+  const blurred = [];
+  for (const e of inMain) for (const ps of [null, '::before', '::after']) {
+    const s = getComputedStyle(e, ps);
+    if (ps && (!s.content || s.content === 'none')) continue;
+    if (s.backdropFilter && s.backdropFilter !== 'none') blurred.push(name(e) + (ps || '') + ' ' + s.backdropFilter);
+  }
+  const panels = ['.rail', '.sidebar', '.queue'].map((q) => document.querySelector(q)).filter((e) => e && vis(e)).map((e) => [name(e), getComputedStyle(e).backdropFilter]);
+  const blur = { n: inMain.length, inMain: blurred.slice(0, 6), panels };
   return {
+    blur,
     crumb: ((document.querySelector('.topbar-crumb b') || {}).innerText || '').trim(),
     on: [...document.querySelectorAll('.rail .rail-item.on')].map((e) => e.getAttribute('aria-label')),
     accent, accentRoot, text, w: innerWidth,
@@ -217,6 +230,8 @@ function FinalRun {
         $tag = "$size $theme $p"
         FCheck "final" "$tag fits the column" ($a.overflow -le 0 -and $a.doc -le 0 -and @($a.outside).Count -eq 0) "main $($a.overflow), page $($a.doc), outside: $(@($a.outside) -join ', ')"
         FCheck "final" "$tag one card look" (@($a.doubled).Count -eq 0) "doubled: $(@($a.doubled) -join ', ')"
+        $pb = @($a.blur.panels)
+        FCheck "final" "$tag no blur in the page column, panels blurred" ($a.blur.n -gt 0 -and @($a.blur.inMain).Count -eq 0 -and $pb.Count -ge 1 -and @($pb | ? { $_[1] -notmatch "blur" }).Count -eq 0) "$($a.blur.n) elements; blurred: $(@($a.blur.inMain) -join '; '); panels: $(($pb | % { "$($_[0]) $($_[1])" }) -join ', ')"
         FCheck "final" "$tag accent only playing, play, heart" (@($a.other).Count -eq 0 -and $a.accent) "accent $($a.accent): other $(@($a.other) -join '; ') | allowed $(@($a.allowed) -join '; ')"
         FCheck "final" "$tag one main play in the accent" (@($a.plays).Count -le 1) "accent plays: $(@($a.plays) -join '; ')"
         $t = @($a.titles)
