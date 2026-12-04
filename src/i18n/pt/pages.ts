@@ -105,7 +105,6 @@ export default {
   "Results for": "Resultados pra",
 
   // Profile
-  "Followers": "Seguidores",
   "Copy profile link": "Copiar link do perfil",
   "Top artists this month": "Top artistas do mês",
   "Top tracks this month": "Top músicas do mês",
