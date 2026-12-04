@@ -33,7 +33,7 @@ still is that app (same exe, same start time).
 Usage (build the Dev exe first: npx tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json):
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\window-test.ps1 `
     -Exe <any worktree>\src-tauri\target\debug\quackify.exe [-Port 9333] [-Out <folder>]
-    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout,rail,player] [-SkipExtras]
+    [-Desktop QuackWindowTest] [-Screens shell,layout (or "shell,layout")] [-SkipExtras]
     [-WaitMinutes 20] [-EndLeftover]
   powershell ... -CloseToTrayOff [-SettingsFile "$env:APPDATA\dev.enderex.quackify.dev\settings.json"]
     (the settings file is kept byte for byte, changed for the run, written back and compared by hash)
@@ -81,6 +81,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $Exe = (Resolve-Path $Exe).Path
+# -File hands "-Screens a,b" over as the one string "a,b": split it, whatever the form.
+$Screens = @($Screens | % { $_ -split "," } | % { $_.Trim() } | ? { $_ })
 # Windows PowerShell leaves $PSScriptRoot empty in parameter defaults: the folder is worked out here.
 if (-not $Out) { $Out = Join-Path (Split-Path $PSScriptRoot -Parent) "shots\window-test" }
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -1250,7 +1252,7 @@ JSON.stringify((() => {
     Check "player" "$tag inside the panel" ($g.out.Count -eq 0) "outside: $($g.out -join ', ')"
     Check "player" "$tag no overlap" ($g.hits.Count -eq 0 -and -not $g.colHits) "overlaps: $($g.hits -join ', '), columns overlap: $($g.colHits)"
     Check "player" "$tag nothing cut" ($g.clipped.Count -eq 0) "cut: $($g.clipped -join ', ')"
-    Check "player" "$tag radius 22 (kit panel 20), kit shadow" ($g.radius -eq "22px" -and $g.shadow -eq $g.kitShadow) "radius $($g.radius), shadow '$($g.shadow)' (rail '$($g.kitShadow)')"
+    Check "player" "$tag player radius 22 (its own; panels 20), kit shadow" ($g.radius -eq "22px" -and $g.shadow -eq $g.kitShadow) "radius $($g.radius), shadow '$($g.shadow)' (rail '$($g.kitShadow)')"
     $heart = @($g.yellow | ? { $_ -match "^like-btn" })
     $other = @($g.yellow | ? { $_ -notmatch "^like-btn" })
     $wantHeart = $e.kind -ne "episode"
@@ -1558,6 +1560,11 @@ new Promise((done) => {
 
   # ---------------------------------------------------------------- run ----
 
+  # A name no section answers to stops the run here (the names are read from this file).
+  $known = @($SURFACES.Keys) + @([regex]::Matches([IO.File]::ReadAllText($PSCommandPath), '\$Screens -contains "(\w+)"') | % { $_.Groups[1].Value })
+  $unknown = @($Screens | ? { $known -notcontains $_ })
+  if ($unknown.Count) { throw "No section named $($unknown -join ', ') (known: $(($known | Select-Object -Unique) -join ', '))" }
+
   if ($CloseToTrayOff) {
     # The other half of the close button: with "close to tray" off it quits, like the old X. The
     # file is kept byte for byte and only that one value is changed, so its text (a device name
@@ -1617,3 +1624,5 @@ new Promise((done) => {
   $script:mutex.Dispose()
  }
 }
+# A run that checked nothing never passes.
+if (-not $script:results.Count) { [Console]::Error.WriteLine("FAILED: no check ran (-Screens: $($Screens -join ','))"); exit 1 }
