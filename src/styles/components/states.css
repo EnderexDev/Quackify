@@ -219,12 +219,22 @@
   background: var(--bg);
 }
 
+/* What broke, in a floating card (.kit-card); the window strip stays outside it, at the top. */
+.crash-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(620px, 100%);
+  padding: 28px 28px 24px;
+}
+
 .crash-detail {
   max-width: min(560px, 90vw);
   max-height: 120px;
   overflow: auto;
   padding: 8px 12px;
-  border-radius: var(--r-sm);
+  border-radius: var(--kit-r-btn);
   background: var(--surface-2);
   color: var(--muted);
   font-size: 12px;

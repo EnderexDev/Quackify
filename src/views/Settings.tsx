@@ -1,6 +1,8 @@
-// Settings (spec "Configurações"): an index of the sections on the left, each section a glass
-// card: account, appearance, progress bar, audio, playback, storage, Connect, links, Discord,
-// window, about.
+// Settings (spec "Configurações", laid out as in "Layout novo"): the big title with a dim part, the
+// index of the sections as pills in its own floating panel (on the left, or above the cards when
+// the page column is narrow), each section a floating card: account, appearance, progress bar,
+// audio, playback, storage, Connect, links, Discord, window, about. The cache in use and the
+// version are big thin numbers.
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -49,11 +51,11 @@ const qualities = (): { value: Quality; label: string }[] => [
 
 const CACHE_SIZES = [1, 2, 5, 10, 20];
 
-/** "1.4 GB", "230 MB". */
-function formatBytes(n: number): string {
-  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 })} GB`;
-  if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
-  return n > 0 ? `${Math.max(1, Math.round(n / 1024))} KB` : t("Empty");
+/** The cache's size as a number and its unit: ["1,4", "GB"], ["230", "MB"]; empty is ["0", "MB"]. */
+function bytesParts(n: number): [string, string] {
+  if (n >= 1024 ** 3) return [(n / 1024 ** 3).toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }), "GB"];
+  if (n >= 1024 ** 2) return [String(Math.round(n / 1024 ** 2)), "MB"];
+  return n > 0 ? [String(Math.max(1, Math.round(n / 1024))), "KB"] : ["0", "MB"];
 }
 
 const loudness = (): { value: Loudness; label: string }[] => [
@@ -184,7 +186,9 @@ export function SettingsView({ account }: { account: Account }) {
 
   return (
     <div className="page settings">
-      <h1 className="page-title">{t("Settings")}</h1>
+      <h1 className="kit-title settings-heading">
+        {t("Settings")} <span className="kit-dim">{t("on this computer")}</span>
+      </h1>
       <div className="settings-layout">
         <SettingsIndex />
         <div className="settings-cards">
@@ -395,11 +399,25 @@ export function SettingsView({ account }: { account: Account }) {
             {folder?.problem && s.audio_cache && (
               <p className="settings-warning">{t("Songs are not being cached: {problem}. Pick another folder or use the default.", { problem: folder.problem })}</p>
             )}
-            <Row title={t("Cache in use")} note={cacheBytes === null ? t("Measuring…") : formatBytes(cacheBytes)}>
+            <div className="settings-row settings-stat-row">
+              <div className="kit-stat settings-cache-stat" aria-live="polite">
+                <span className="kit-stat-label">{t("Cache in use")}</span>
+                {cacheBytes === null ? (
+                  <span className="kit-stat-value" aria-label={t("Measuring…")}>
+                    …
+                  </span>
+                ) : (
+                  <span className="kit-stat-value">
+                    {bytesParts(cacheBytes)[0]}
+                    <small>{bytesParts(cacheBytes)[1]}</small>
+                  </span>
+                )}
+                {cacheBytes === 0 && <span className="muted small">{t("Empty")}</span>}
+              </div>
               <button className="pill-button" disabled={clearing || applying || !cacheBytes} onClick={clearCache}>
                 {clearing ? t("Clearing…") : t("Clear cache")}
               </button>
-            </Row>
+            </div>
           </Group>
 
           <Group id="connect" title={t("Spotify Connect")}>
@@ -458,11 +476,12 @@ export function SettingsView({ account }: { account: Account }) {
 
           <Group id="about" title={t("About")}>
             <div className="settings-about">
-              <AppLogo size={40} />
-              <div>
-                <div className="settings-title">Quackify {appVersion}</div>
-                <div className="muted small">{t("A Spotify player, yellow, with a duck's taste.")}</div>
+              <AppLogo size={44} />
+              <div className="kit-stat">
+                <span className="kit-stat-label">{t("Quackify version")}</span>
+                <span className="kit-stat-value settings-version">{appVersion || "…"}</span>
               </div>
+              <div className="muted small settings-about-line">{t("A Spotify player, yellow, with a duck's taste.")}</div>
             </div>
             <UpdateRow />
             <Row title={t("Something wrong?")} note={t("Report a problem opens a GitHub issue with your version filled in. Attach the newest file from the log folder to it.")}>
@@ -541,11 +560,11 @@ function SettingsIndex() {
     return () => main.removeEventListener("scroll", update);
   }, []);
   return (
-    <nav className="settings-index" aria-label={t("Settings sections")}>
+    <nav className="settings-index kit-panel" aria-label={t("Settings sections")}>
       {sections().map((s) => (
         <button
           key={s.id}
-          className={active === s.id ? "on" : ""}
+          className={`kit-pill ${active === s.id ? "on" : ""}`}
           aria-current={active === s.id ? "true" : undefined}
           onClick={() => {
             picked.current = s.id;
@@ -596,10 +615,10 @@ function UpdateRow() {
   );
 }
 
-/** One group of settings: a glass card with its title. */
+/** One group of settings: a floating card with its title. */
 function Group({ id, title, note, children }: { id: string; title: string; note?: string; children: React.ReactNode }) {
   return (
-    <section className="settings-group" id={`settings-${id}`}>
+    <section className="settings-group kit-card" id={`settings-${id}`}>
       <h2>{title}</h2>
       {note && <p className="muted small settings-group-note">{note}</p>}
       {children}

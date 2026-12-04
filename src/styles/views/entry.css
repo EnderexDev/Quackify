@@ -35,6 +35,30 @@
   animation: spin 1.2s linear infinite;
 }
 
+/* "Connecting to Spotify…" in a pill under the ring. */
+.splash-status {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  margin: 6px 0 0;
+  padding: 0 14px;
+  border-radius: var(--kit-r-pill);
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+/* The login's own card: the logo, the name, the button and its note. */
+.login-card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 32px 24px;
+  text-align: center;
+}
+
 .login h1 {
   font-size: clamp(44px, 4vw, 64px);
   font-weight: 800;
@@ -71,7 +95,7 @@
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  margin-top: 16px;
+  margin-top: 8px;
 }
 
 .login-cancel {
@@ -87,15 +111,28 @@
   color: var(--text);
 }
 
-/* Its height is BAR_HEIGHT in webplayer.rs: the web player starts right below it. */
+/* Its height is BAR_HEIGHT in webplayer.rs: the web player starts right below it. The bar is a
+   floating panel drawn inside those 56px (::before), so the whole box still drags the window. */
 .web-player-bar {
+  position: relative;
+  isolation: isolate;
+  box-sizing: border-box;
   height: 56px;
-  padding: 0 16px 0 20px;
+  padding: 0 18px 0 22px;
   display: flex;
   align-items: center;
   gap: 10px;
-  border-bottom: 1px solid var(--line);
+}
+
+.web-player-bar::before {
+  content: "";
+  position: absolute;
+  inset: 6px 8px;
+  z-index: -1;
+  border-radius: var(--kit-r-panel);
+  border: 1px solid var(--line);
   background: var(--glass-strong);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
 }
 
 .web-player-bar strong {
@@ -131,19 +168,15 @@
   text-align: center;
 }
 
+/* The Free card: a floating card (.kit-card) under the login's. */
 .login-free {
-  max-width: 440px;
-  margin-top: 22px;
+  width: min(440px, 100%);
   padding: 18px 24px;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 10px;
   text-align: center;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--glass);
-  backdrop-filter: var(--blur);
   transition:
     border-color var(--t-mid),
     box-shadow var(--t-mid);
@@ -153,6 +186,29 @@
 .login-free.highlight {
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
   box-shadow: 0 0 40px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+
+/* A short window (620px high at the least): the logo and the name smaller, so both cards and the
+   error fit under the window's strip. */
+@media (max-height: 700px) {
+  .login {
+    gap: 10px;
+    padding-top: 48px;
+  }
+
+  .login-card {
+    gap: 8px;
+    padding: 20px 28px 18px;
+  }
+
+  .login-logo {
+    width: 60px;
+    height: 60px;
+  }
+
+  .login h1 {
+    font-size: 40px;
+  }
 }
 
 .pill-button.white {
@@ -235,14 +291,14 @@
   min-height: 40px;
   max-width: 560px;
   padding: 6px 8px 6px 8px;
-  border-radius: var(--r-md);
+  border-radius: var(--kit-r-card);
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(20, 20, 26, 0.9);
   -webkit-backdrop-filter: var(--blur-popup);
   backdrop-filter: var(--blur-popup);
   color: #f6f4ee;
   font-size: 13px;
-  box-shadow: var(--shadow-popup);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
   pointer-events: auto;
   cursor: pointer;
   animation: toast-in 300ms var(--ease-spring);

@@ -33,7 +33,7 @@ still is that app (same exe, same start time).
 Usage (build the Dev exe first: npx tauri build --debug --no-bundle --config src-tauri/tauri.dev.conf.json):
   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\window-test.ps1 `
     -Exe <any worktree>\src-tauri\target\debug\quackify.exe [-Port 9333] [-Out <folder>]
-    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout] [-SkipExtras]
+    [-Desktop QuackWindowTest] [-Screens shell,splash,login,webbar,crash,layout,entry,settings,overlays] [-SkipExtras]
     [-WaitMinutes 20] [-EndLeftover]
   powershell ... -CloseToTrayOff [-SettingsFile "$env:APPDATA\dev.enderex.quackify.dev\settings.json"]
     (the settings file is kept byte for byte, changed for the run, written back and compared by hash)
@@ -69,7 +69,9 @@ param(
   # The Tauri label of the window under test.
   [string]$WindowLabel = "main",
   # "layout": the main window's layout (LayoutRun), apart from the title bar checks.
-  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout"),
+  # "entry", "settings", "overlays": the entry screens, Settings and the overlays in the new layout
+  # (EntryRun, SettingsRun, OverlaysRun), both themes, 1280x800 and 960x620.
+  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "entry", "settings", "overlays"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
   [string]$SettingsFile = "$env:APPDATA\dev.enderex.quackify.dev\settings.json",
@@ -239,8 +241,8 @@ try {
   # The IPC recorder: every invoke the page makes goes through fetch to ipc.localhost (Tauri 2 on
   # Windows). It logs each command in window.__qtCalls (its body in __qtBodies), answers the ones in
   # cfg.block with null without sending them, answers cfg.fake[cmd] in place of the app
-  # ("__pending__" never answers), and answers localStorage.getItem for the keys in cfg.storage
-  # (nothing is written to storage).
+  # ("__pending__" never answers), fails cfg.fail[cmd] with that text (optional), and answers
+  # localStorage.getItem for the keys in cfg.storage (nothing is written to storage).
   $script:recorder = @'
 (() => {
   const cfg = (window.__qtCfg = __CFG__);
@@ -258,6 +260,7 @@ try {
       bodies.push(typeof (init && init.body) === "string" ? init.body : "");
       if (cfg.block.includes(cmd)) return Promise.resolve(ok(null));
       if (has(cfg.fake, cmd)) return cfg.fake[cmd] === "__pending__" ? new Promise(() => {}) : Promise.resolve(ok(cfg.fake[cmd]));
+      if (cfg.fail && has(cfg.fail, cmd)) return Promise.resolve(new Response(String(cfg.fail[cmd]), { headers: { "Tauri-Response": "error", "Content-Type": "text/plain" } }));
     }
     return realFetch(input, init);
   };
@@ -973,6 +976,318 @@ JSON.stringify((() => {
     Check "layout" "profile storage restored" ($now.panel -eq $script:keptStorage.panel -and $now.sidebarCollapsed -eq $script:keptStorage.sidebarCollapsed) "panel=$($now.panel) sidebarCollapsed=$($now.sidebarCollapsed) (before: panel=$($script:keptStorage.panel) sidebarCollapsed=$($script:keptStorage.sidebarCollapsed))"
   }
 
+  # ------------------------------------------------- entry, settings, overlays ----
+  # Spec "Layout novo" (04/12/26), task T5: the entry screens (splash, login with the Free card, the
+  # web player's bar, the crash screen) and Settings as floating cards and pills, and the overlays
+  # with the kit's radii and shadow. Every command a click here would send is held back by the
+  # recorder (block) or answered in the app's place (fake, fail) and asserted in __qtCalls: nothing
+  # is saved, opened, copied or logged out. What the page writes to the Dev profile's storage (the
+  # web player choice, the lyrics and karaoke choices) is read first and checked back at the end.
+
+  # The kit's shadow colour as the page resolves it, and a rect helper, for the probes below.
+  $script:kitJs = @'
+const kitShadow = (() => { const d = document.createElement('div'); d.style.color = 'var(--kit-shadow-color)'; document.body.appendChild(d); const c = getComputedStyle(d).color; d.remove(); return c; })();
+const box = (e) => { if (!e || !e.getClientRects().length) return null; const b = e.getBoundingClientRect(); return { l: Math.round(b.left), t: Math.round(b.top), r: Math.round(b.right), b: Math.round(b.bottom) }; };
+const kitLook = (e, pseudo) => { if (!e) return null; const s = getComputedStyle(e, pseudo || null); return { radius: s.borderTopLeftRadius, shadow: s.boxShadow, kit: s.boxShadow.includes(kitShadow) && s.boxShadow.includes('0px 10px 30px') }; };
+'@
+
+  # The commands an entry screen's buttons send, all held back.
+  $ENTRY_BLOCK = @("spotify_cancel_login", "plugin:opener|open_url", "logs_open_folder", "web_player_close")
+  $ENTRY = [ordered]@{
+    splash = @{ fake = @{ spotify_restore = "__pending__" }; storage = @{ profile = $null }; ready = ".splash .splash-status" }
+    login = @{ fake = @{ spotify_restore = @{ logged_in = $false; username = $null }; spotify_login = "__pending__"; web_player_open = $null }; storage = @{ profile = $null; webPlayer = $null }; ready = ".login .login-card" }
+    # Spotify turns the account away: the error under the button and the Free card lit (its tallest state).
+    loginerror = @{ fake = @{ spotify_restore = @{ logged_in = $false; username = $null } }; fail = @{ spotify_login = "Premium account required" }; storage = @{ profile = $null; webPlayer = $null }; ready = ".login .login-card" }
+    webbar = @{ fake = @{ spotify_restore = @{ logged_in = $false; username = $null }; web_player_open = $null }; storage = @{ profile = $null; webPlayer = "1" }; ready = ".web-player-bar .window-controls" }
+    crash = @{ fake = @{ spotify_restore = @{ logged_in = $true; username = @{} } }; storage = @{ profile = $null }; ready = ".crash .crash-card" }
+  }
+
+  function EntryCfg($e) {
+    $storage = @{ lang = "pt" }; foreach ($k in $e.storage.Keys) { $storage[$k] = $e.storage[$k] }
+    $cfg = @{ block = ($BLOCK_DRAG + $WINDOW_CMDS + $ENTRY_BLOCK); fake = $e.fake; storage = $storage }
+    if ($e.fail) { $cfg.fail = $e.fail }
+    $cfg
+  }
+
+  # One entry screen as it stands: its cards inside the window and under the 44px strip (or, for the
+  # web player, inside its 56px bar), nothing past the window's edges, the kit's radii.
+  function EntryGeo([string]$name, [string]$tag) {
+    $js = $script:kitJs + @'
+JSON.stringify((() => {
+  const strip = document.querySelector('.window-strip');
+  const stripB = strip ? Math.round(strip.getBoundingClientRect().bottom) : 0;
+  const pieces = [...document.querySelectorAll('.splash-ring, .splash-status, .login-card, .login-free, .login-error, .crash-card')].map((e) => ({ cls: e.className, r: box(e) })).filter((p) => p.r);
+  const out = pieces.filter((p) => p.r.l < 0 || p.r.r > innerWidth || p.r.b > innerHeight).map((p) => p.cls);
+  const under = pieces.filter((p) => p.r.t < stripB).map((p) => p.cls + ' at ' + p.r.t);
+  const bar = document.querySelector('.web-player-bar');
+  return {
+    w: innerWidth, h: innerHeight, stripB, out, under,
+    docX: document.documentElement.scrollWidth - innerWidth, docY: document.documentElement.scrollHeight - innerHeight,
+    card: kitLook(document.querySelector('.login-card, .crash-card')), free: kitLook(document.querySelector('.login-free')),
+    freeLit: !!document.querySelector('.login-free.highlight'), error: (document.querySelector('.login-error') || {}).textContent || null,
+    status: kitLook(document.querySelector('.splash-status')), statusH: document.querySelector('.splash-status') ? Math.round(document.querySelector('.splash-status').getBoundingClientRect().height) : null,
+    bar: bar ? { h: Math.round(bar.getBoundingClientRect().height), panel: kitLook(bar, '::before'), drag: bar.getAttribute('data-tauri-drag-region') } : null,
+    strip: !!strip, wc: document.querySelectorAll('.window-strip .window-controls button, .web-player-bar .window-controls button').length,
+  };
+})())
+'@
+    $g = Eval $js | ConvertFrom-Json
+    Check "entry" "$tag window buttons" ($g.wc -eq 3) "$($g.wc) buttons, strip=$($g.strip)"
+    Check "entry" "$tag inside the window" ($g.out.Count -eq 0 -and $g.docX -le 0 -and $g.docY -le 0) "outside: $($g.out -join ', '), page overflow $($g.docX)x$($g.docY) at $($g.w)x$($g.h)"
+    if ($name -ne "webbar") { Check "entry" "$tag under the strip" ($g.under.Count -eq 0) "strip ends $($g.stripB); above it: $($g.under -join ', ')" }
+    switch -Wildcard ($name) {
+      "splash" { Check "entry" "$tag status pill" ($g.status.radius -match "^\d{3,}px$" -and $g.statusH -eq 30) "radius $($g.status.radius), height $($g.statusH)" }
+      "login*" {
+        Check "entry" "$tag floating cards" ($g.card.radius -eq "18px" -and $g.card.kit -and $g.free.radius -eq "18px") "login card $($g.card.radius) kit shadow $($g.card.kit), Free card $($g.free.radius) $($g.free.shadow)"
+        if ($name -eq "loginerror") { Check "entry" "$tag error and Free card lit" ($g.freeLit -and $g.error -match "Premium") "lit=$($g.freeLit), error '$($g.error)'" }
+      }
+      "webbar" { Check "entry" "$tag bar 56px, floating panel" ($g.bar.h -eq 56 -and $g.bar.panel.radius -eq "20px" -and $g.bar.panel.kit -and $g.bar.drag -eq "deep") "height $($g.bar.h), panel radius $($g.bar.panel.radius) kit shadow $($g.bar.panel.kit), drag region $($g.bar.drag)" }
+      "crash" { Check "entry" "$tag floating card" ($g.card.radius -eq "18px" -and $g.card.kit) "radius $($g.card.radius), kit shadow $($g.card.kit)" }
+    }
+  }
+
+  # Calls made by $js (run in the page) that match $want, after $waitMs.
+  function Act([string]$js, [int]$waitMs = 700) {
+    $n = Eval "__qtCalls.length"
+    Eval $js | Out-Null
+    Start-Sleep -Milliseconds $waitMs
+    Eval "JSON.stringify(__qtCalls.slice($n).map((c, i) => c + ' ' + (__qtBodies[$n + i] || '').slice(0, 160)))" | ConvertFrom-Json
+  }
+  function Called($calls, [string]$cmd) { [bool](@($calls | ? { $_ -like "$cmd*" }).Count) }
+
+  function EntryRun {
+    "--- entry screens"
+    $kept = Eval "localStorage.webPlayer ?? null"
+    foreach ($size in @(@(1280, 800), @(960, 620))) {
+      SetSize $size[0] $size[1]
+      foreach ($name in $ENTRY.Keys) {
+        $e = $ENTRY[$name]
+        Reload (EntryCfg $e) $e.ready
+        if ($name -eq "loginerror") {
+          Eval "document.querySelector('.login-button').click()" | Out-Null
+          WaitFor "!!document.querySelector('.login-free.highlight')" 5 | Out-Null
+        }
+        EntryGeo $name "$name $($size[0])"
+        if ($name -eq "webbar" -and $size[0] -eq 960) { Fit "entry" ".web-player-bar" }
+        foreach ($theme in "dark", "light") { SetTheme $theme; Shot "entry-$name-$($size[0])-$theme" }
+        SetTheme "dark"
+      }
+    }
+    SetSize 1280 800
+    # Login: the button asks Spotify (held, never answered), Cancel shows and asks to cancel.
+    Reload (EntryCfg $ENTRY.login) $ENTRY.login.ready
+    $c = Act "document.querySelector('.login-button').click()"
+    $cancel = [bool](Eval "!!document.querySelector('.login-cancel')")
+    Check "entry" "login button asks Spotify" ((Called $c "spotify_login") -and $cancel) "calls: $($c -join ' | '), Cancel shown: $cancel"
+    $c = Act "document.querySelector('.login-cancel').click()"
+    Check "entry" "Cancel asks to cancel" (Called $c "spotify_cancel_login") ($c -join " | ")
+    # The Free card's button opens the web player's bar, whose button comes back to the login.
+    $c = Act "document.querySelector('.login-free .pill-button').click()" 1200
+    $bar = [bool](Eval "!!document.querySelector('.web-player-bar')")
+    Check "entry" "Free card opens the web player" ((Called $c "web_player_open") -and $bar) "calls: $($c -join ' | '), bar: $bar"
+    $c = Act "document.querySelector('.web-player-bar .pill-button').click()" 1200
+    $login = [bool](Eval "!!document.querySelector('.login .login-card')")
+    Check "entry" "bar's button back to the login" ((Called $c "web_player_close") -and $login) "calls: $($c -join ' | '), login: $login"
+    # Crash: every button, the clipboard answered in the page (never the user's).
+    Reload (EntryCfg $ENTRY.crash) $ENTRY.crash.ready
+    Eval "navigator.clipboard.writeText = (t) => { window.__qtCopied = t; return Promise.resolve(); }; true" | Out-Null
+    $btn = "[...document.querySelectorAll('.crash .pill-btn')]"
+    $c = Act "$btn.find((b) => /Relatar/.test(b.textContent)).click()"
+    Check "entry" "crash: Report a problem" (Called $c "plugin:opener|open_url") ($c -join " | ")
+    $c = Act "$btn.find((b) => /pasta de logs/.test(b.textContent)).click()"
+    Check "entry" "crash: Open log folder" (Called $c "logs_open_folder") ($c -join " | ")
+    Act "$btn.find((b) => /Copiar/.test(b.textContent)).click()" | Out-Null
+    $copied = Eval "JSON.stringify({ text: window.__qtCopied || null, toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' / ') })" | ConvertFrom-Json
+    Check "entry" "crash: Copy details" ($copied.text -and $copied.toast -match "Detalhes copiados") "copied '$($copied.text)', toast '$($copied.toast)'"
+    $toast = Eval ($script:kitJs + "JSON.stringify(kitLook(document.querySelector('.toast')))") | ConvertFrom-Json
+    Check "entry" "toast: kit radius and shadow" ($toast.radius -eq "18px" -and $toast.kit) "radius $($toast.radius), $($toast.shadow)"
+    Shot "entry-crash-1280-dark-toast"
+    Eval "$btn.find((b) => /Recarregar/.test(b.textContent)).click()" | Out-Null
+    Start-Sleep -Milliseconds 800
+    Check "entry" "crash: Reload reloads" (WaitFor "!!document.querySelector('.crash .crash-card') && __qtCalls.length < 6" 15) "the page loaded again (the recorder fresh)"
+    # The profile's web player choice as it was.
+    $restore = if ($null -eq $kept) { "localStorage.removeItem('webPlayer')" } else { "localStorage.setItem('webPlayer', '$kept')" }
+    Eval $restore | Out-Null
+    $now = Eval "localStorage.webPlayer ?? null"
+    Check "entry" "web player choice restored" ($now -eq $kept) "now '$now', before '$kept'"
+  }
+
+  # ---- Settings ----
+
+  $SETTINGS_BLOCK = @("settings_set", "settings_set_start_with_windows", "settings_set_cache_folder", "links_choose", "logs_open_folder", "plugin:opener|open_url", "spotify_logout")
+  # 1.2 GB in use, so the big number has a decimal and Clear cache is enabled; clearing answers 0.
+  $SETTINGS_FAKE = @{ settings_cache_size = 1288490188; settings_clear_cache = 0; settings_pick_folder = $null }
+
+  $script:settingsGeo = $script:kitJs + @'
+JSON.stringify((() => {
+  const main = document.querySelector('.main');
+  const mb = main.getBoundingClientRect();
+  const page = document.querySelector('.settings');
+  const title = document.querySelector('.settings .kit-title');
+  const index = document.querySelector('.settings-index');
+  const groups = [...document.querySelectorAll('.settings-group')];
+  const first = groups[0];
+  const wide = [...document.querySelectorAll('.settings *')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.right > mb.right + 0.5 || b.left < mb.left - 0.5); }).slice(0, 4).map((e) => e.className || e.tagName);
+  const stat = (sel) => { const e = document.querySelector(sel); if (!e) return null; const s = getComputedStyle(e); return { text: e.textContent, size: s.fontSize, weight: s.fontWeight }; };
+  const pills = [...document.querySelectorAll('.settings-index .kit-pill')];
+  const on = pills.filter((p) => p.classList.contains('on'));
+  const onBg = on[0] ? getComputedStyle(on[0]).backgroundColor : null;
+  const root = getComputedStyle(document.documentElement);
+  const toRgb = (h) => /^#[0-9a-f]{6}$/i.test(h) ? 'rgb(' + parseInt(h.slice(1, 3), 16) + ', ' + parseInt(h.slice(3, 5), 16) + ', ' + parseInt(h.slice(5, 7), 16) + ')' : h;
+  return {
+    col: Math.round(mb.width), mainX: main.scrollWidth - main.clientWidth, wide,
+    title: title ? title.textContent : null, titleSize: title ? getComputedStyle(title).fontSize : null, dim: (document.querySelector('.settings .kit-title .kit-dim') || {}).textContent || null,
+    index: index ? { panel: index.classList.contains('kit-panel'), radius: getComputedStyle(index).borderTopLeftRadius, side: !!first && index.getBoundingClientRect().right < first.getBoundingClientRect().left, pills: pills.length, pillH: pills[0] ? Math.round(pills[0].getBoundingClientRect().height) : 0 } : null,
+    on: on.map((p) => p.textContent), onBg, text: toRgb(root.getPropertyValue('--text').trim()), accent: toRgb(root.getPropertyValue('--accent').trim()),
+    groups: groups.length, cards: groups.filter((g) => g.classList.contains('kit-card') && getComputedStyle(g).borderTopLeftRadius === '18px' && kitLook(g).kit).length,
+    segs: document.querySelectorAll('.settings .kit-seg').length, segsPill: [...document.querySelectorAll('.settings .kit-seg')].filter((s) => getComputedStyle(s).borderTopLeftRadius.length > 4 && parseInt(getComputedStyle(s).borderTopLeftRadius) >= 999).length,
+    selects: [...document.querySelectorAll('.settings select')].map((s) => getComputedStyle(s).borderTopLeftRadius),
+    cache: stat('.settings-cache-stat .kit-stat-value'), version: stat('.settings-version'),
+    toggles: document.querySelectorAll('.settings .toggle').length,
+  };
+})())
+'@
+
+  function SettingsGeo([string]$tag) {
+    $g = Eval "$($script:settingsGeo)" | ConvertFrom-Json
+    Check "settings" "$tag no overflow" ($g.mainX -le 0 -and $g.wide.Count -eq 0) "page column $($g.col)px, overflow $($g.mainX), outside: $($g.wide -join ', ')"
+    Check "settings" "$tag big title, dim part" ($g.title -match "Configura" -and $g.dim -eq "deste computador" -and $g.titleSize -eq "34px") "'$($g.title)', dim '$($g.dim)', $($g.titleSize)"
+    # The index sits beside the cards when the page itself has 760px or more (its container query).
+    $pageW = $g.col - 20
+    $wantSide = $pageW -ge 760
+    if ([Math]::Abs($pageW - 760) -gt 4) { Check "settings" "$tag index place by column" ($g.index.side -eq $wantSide) "page about $pageW px, index beside the cards=$($g.index.side) (want $wantSide)" }
+    Check "settings" "$tag index panel of pills" ($g.index.panel -and $g.index.radius -eq "20px" -and $g.index.pills -eq 11 -and $g.index.pillH -eq 30) "panel=$($g.index.panel) radius $($g.index.radius), $($g.index.pills) pills of $($g.index.pillH)px, beside the cards=$($g.index.side) (column $($g.col)px)"
+    Check "settings" "$tag one pill on, white" ($g.on.Count -eq 1 -and $g.onBg -eq $g.text -and $g.onBg -ne $g.accent) "$($g.on -join ',') bg $($g.onBg) (text $($g.text), accent $($g.accent))"
+    Check "settings" "$tag groups are floating cards" ($g.groups -eq 11 -and $g.cards -eq 11) "$($g.cards) of $($g.groups) with radius 18 and the kit shadow"
+    Check "settings" "$tag selectors as pills" ($g.segs -ge 5 -and $g.segsPill -eq $g.segs -and @($g.selects | ? { $_ -ne "9999px" -and [int]($_ -replace 'px', '') -lt 16 }).Count -eq 0) "$($g.segs) segmented ($($g.segsPill) round), selects $($g.selects -join ' ')"
+    Check "settings" "$tag big thin numbers" ($g.cache.size -eq "44px" -and $g.cache.weight -eq "300" -and $g.cache.text -match "^1,2\s*GB$" -and $g.version.size -eq "44px" -and $g.version.text -match "^\d+\.\d+\.\d+") "cache '$($g.cache.text)' $($g.cache.size)/$($g.cache.weight), version '$($g.version.text)' $($g.version.size)"
+    $g
+  }
+
+  function SettingsRun {
+    "--- settings"
+    $block = $BLOCK_DRAG + $WINDOW_CMDS + $SETTINGS_BLOCK
+    $kept = Eval "JSON.stringify({ playerLyrics: localStorage.playerLyrics ?? null, cinemaFill: localStorage.cinemaFill ?? null, panel: localStorage.panel ?? null, sidebarCollapsed: localStorage.sidebarCollapsed ?? null })" | ConvertFrom-Json
+    "  profile storage before: playerLyrics=$($kept.playerLyrics) cinemaFill=$($kept.cinemaFill) panel=$($kept.panel) sidebarCollapsed=$($kept.sidebarCollapsed)"
+    $sizes = @(
+      @{ w = 1280; h = 800; storage = @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" }; tag = "1280 (library and queue docked)" },
+      @{ w = 960; h = 620; storage = @{ lang = "pt"; sidebarCollapsed = $null; panel = $null }; tag = "960" }
+    )
+    foreach ($s in $sizes) {
+      SetSize $s.w $s.h
+      Reload @{ block = $block; fake = $SETTINGS_FAKE; storage = $s.storage } ".rail"
+      RailClick $RAIL.settings
+      WaitFor "!!document.querySelector('.settings-cache-stat') && /\d/.test(document.querySelector('.settings-version').textContent)" 15 | Out-Null
+      $g = SettingsGeo $s.tag
+      foreach ($theme in "dark", "light") { SetTheme $theme; Shot "settings-$($s.w)-$theme" }
+      SetTheme "dark"
+      # The index: the last pill scrolls to About and lights up.
+      Click "[...document.querySelectorAll('.settings-index .kit-pill')].at(-1).click()"
+      Start-Sleep -Milliseconds 900
+      $idx = Eval "JSON.stringify((() => { const m = document.querySelector('.main').getBoundingClientRect(); const a = document.getElementById('settings-about').getBoundingClientRect(); return { on: [...document.querySelectorAll('.settings-index .kit-pill.on')].map((p) => p.textContent), top: Math.round(a.top - m.top), h: Math.round(m.height) }; })())" | ConvertFrom-Json
+      Check "settings" "$($s.tag) index scrolls to About" ($idx.on.Count -eq 1 -and $idx.on[0] -eq "Sobre" -and $idx.top -ge -4 -and $idx.top -lt $idx.h) "on: $($idx.on -join ','), About at $($idx.top) of $($idx.h)"
+      foreach ($theme in "dark", "light") { SetTheme $theme; Shot "settings-$($s.w)-$theme-about" }
+      SetTheme "dark"
+    }
+
+    # Every control fires its action, with nothing saved (1280, dark).
+    SetSize 1280 800
+    Reload @{ block = $block; fake = $SETTINGS_FAKE; storage = @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } ".rail"
+    RailClick $RAIL.settings
+    WaitFor "!!document.querySelector('.settings-cache-stat')" 15 | Out-Null
+    $q = "document.querySelector"
+    $c = Act "$q('#settings-playback .toggle').click()" 1200
+    Check "settings" "Autoplay toggle saves" (@($c | ? { $_ -like 'settings_set *' -and $_ -match '"autoplay":' }).Count -ge 1) ($c -join " | ")
+    $c = Act "(() => { const s = $q('#settings-audio select'); const v = [...s.options].map((o) => o.value).find((v) => v !== s.value); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, v); s.dispatchEvent(new Event('change', { bubbles: true })); })()" 1200
+    Check "settings" "quality select saves" (@($c | ? { $_ -like 'settings_set *' -and $_ -match '"quality":' }).Count -ge 1) ($c -join " | ")
+    $c = Act "$q('#settings-progress .progress-choice:not(.on)').click()" 1200
+    Check "settings" "progress bar choice saves" (@($c | ? { $_ -like 'settings_set *' -and $_ -match '"progress_mode":' }).Count -ge 1) ($c -join " | ")
+    $c = Act "document.querySelectorAll('#settings-window .toggle')[1].click()" 1200
+    Check "settings" "Start with Windows asks" (Called $c "settings_set_start_with_windows") ($c -join " | ")
+    $c = Act "[...document.querySelectorAll('#settings-storage .pill-button')].find((b) => /Trocar pasta/.test(b.textContent)).click()" 1200
+    Check "settings" "Change folder opens the picker" (Called $c "settings_pick_folder") ($c -join " | ")
+    $c = Act "$q('#settings-links .pill-button').click()"
+    Check "settings" "links button asks Windows" (Called $c "links_choose") ($c -join " | ")
+    $c = Act "[...document.querySelectorAll('#settings-about .pill-button')].find((b) => /pasta de logs/.test(b.textContent)).click()"
+    Check "settings" "Open log folder" (Called $c "logs_open_folder") ($c -join " | ")
+    $c = Act "[...document.querySelectorAll('#settings-about .pill-button')].find((b) => /Relatar/.test(b.textContent)).click()"
+    Check "settings" "Report a problem" (Called $c "plugin:opener|open_url") ($c -join " | ")
+    # Clear cache: the big number goes to 0 and a toast says so.
+    $c = Act "$q('.settings-stat-row .pill-button').click()" 1200
+    $after = Eval "JSON.stringify({ stat: $q('.settings-cache-stat').textContent, disabled: $q('.settings-stat-row .pill-button').disabled, toast: [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' / ') })" | ConvertFrom-Json
+    Check "settings" "Clear cache: number and toast" ((Called $c "settings_clear_cache") -and $after.stat -match "0\s*MB" -and $after.disabled -and $after.toast -match "Cache limpo") "calls: $($c -join ' | '); stat '$($after.stat)', button disabled $($after.disabled), toast '$($after.toast)'"
+    Shot "settings-1280-dark-cleared"
+    # The lyrics choice (a segmented pill) moves and comes back; the karaoke switch goes on and off.
+    $seg = "[...document.querySelectorAll('#settings-appearance .kit-seg')].find((s) => s.getAttribute('aria-label') === 'Letra no player')"
+    $before = Eval "$seg.querySelector('.kit-seg-btn.on').textContent"
+    Click "[...$seg.querySelectorAll('.kit-seg-btn')].find((b) => b.textContent !== '$before').click()"
+    $moved = Eval "$seg.querySelector('.kit-seg-btn.on').textContent"
+    Click "[...$seg.querySelectorAll('.kit-seg-btn')].find((b) => b.textContent === '$before').click()"
+    $back = Eval "$seg.querySelector('.kit-seg-btn.on').textContent"
+    Check "settings" "lyrics choice moves and comes back" ($moved -ne $before -and $back -eq $before) "$before, then $moved, then $back"
+    $kar = "[...document.querySelectorAll('#settings-appearance .toggle')].at(-1)"
+    $k0 = Eval "$kar.classList.contains('on')"
+    Click "$kar.click()"; $k1 = Eval "$kar.classList.contains('on')"
+    Click "$kar.click()"; $k2 = Eval "$kar.classList.contains('on')"
+    Check "settings" "karaoke switch works, ends as it was" ($k1 -ne $k0 -and $k2 -eq $k0) "$k0, then $k1, then $k2"
+    $restore = @()
+    foreach ($k in "playerLyrics", "cinemaFill") {
+      $v = $kept.$k
+      $restore += if ($null -eq $v) { "localStorage.removeItem('$k')" } else { "localStorage.setItem('$k', '$v')" }
+    }
+    Eval ($restore -join "; ") | Out-Null
+    $now = Eval "JSON.stringify({ playerLyrics: localStorage.playerLyrics ?? null, cinemaFill: localStorage.cinemaFill ?? null })" | ConvertFrom-Json
+    Check "settings" "profile storage restored" ($now.playerLyrics -eq $kept.playerLyrics -and $now.cinemaFill -eq $kept.cinemaFill) "playerLyrics=$($now.playerLyrics) cinemaFill=$($now.cinemaFill) (before $($kept.playerLyrics), $($kept.cinemaFill))"
+    Check "settings" "karaoke off by default" ($null -eq $now.cinemaFill -or $now.cinemaFill -eq "off") "cinemaFill=$($now.cinemaFill) (unset means off)"
+  }
+
+  # ---- Overlays ----
+
+  function OverlaysRun {
+    "--- overlays"
+    $block = $BLOCK_DRAG + $WINDOW_CMDS
+    SetSize 1280 800
+    Reload @{ block = $block; fake = @{}; storage = @{ lang = "pt" } } ".rail"
+    RailClick $RAIL.home
+    Start-Sleep -Milliseconds 1500
+    $esc = $script:escKey
+    $list = [ordered]@{
+      palette = @{ open = "document.querySelector('.topbar-search').click()"; ready = ".palette"; radius = "20px"; layer = $true; close = $esc }
+      dialog = @{ open = "(async () => { document.querySelector('.avatar-btn').click(); await new Promise((r) => setTimeout(r, 300)); [...document.querySelectorAll('.avatar-menu-item')].find((e) => /atalhos/i.test(e.textContent)).click(); })()"; ready = ".dialog"; radius = "20px"; layer = $true; close = $esc }
+      peek = @{ open = "(() => { for (const c of document.querySelectorAll('.card')) { c.focus(); c.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })); if (document.querySelector('.peek')) return true; } return false; })()"; ready = ".peek-panel"; radius = "20px"; layer = $true; close = $esc }
+      menu = @{ open = "(() => { const c = document.querySelector('.main .card'); const b = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 40, button: 2 })); })()"; ready = ".menu"; radius = "18px"; layer = $false; close = $esc }
+      devices = @{ open = "document.querySelector('.devices .icon-btn').click()"; ready = ".devices-pop"; radius = "18px"; layer = $false; close = "document.querySelector('.devices .icon-btn').click()" }
+    }
+    foreach ($name in $list.Keys) {
+      $o = $list[$name]
+      Eval $o.open | Out-Null
+      if (-not (WaitFor "!!document.querySelector('$($o.ready)')" 8)) { Check "overlays" "$name opens" $false "no $($o.ready)"; continue }
+      Start-Sleep -Milliseconds 500
+      $l = Eval ($script:kitJs + "JSON.stringify(kitLook(document.querySelector('$($o.ready)')))") | ConvertFrom-Json
+      Check "overlays" "$name kit radius and shadow" ($l.radius -eq $o.radius -and $l.kit) "radius $($l.radius) (want $($o.radius)), $($l.shadow)"
+      if ($o.layer) { Landing "overlays" ".topbar" " over the $name" $true }
+      foreach ($theme in "dark", "light") { SetTheme $theme; PageShot "overlay-$name-1280-$theme" }
+      SetTheme "dark"
+      Eval $o.close | Out-Null
+      Check "overlays" "$name closes" (WaitFor "!document.querySelector('$($o.ready)')" 8)
+      Start-Sleep -Milliseconds 400
+    }
+    # The ones a test cannot open here without a Jam, a remote device, a selection or a hover: the
+    # stylesheet's rule on an element of the class, measured in the page.
+    $rules = Eval ($script:kitJs + @'
+JSON.stringify(Object.fromEntries([['jam-pop', '18px'], ['tooltip', '10px'], ['selection-bar', '9999px'], ['remote-pill', '9999px'], ['menu-item', '10px'], ['palette-item', '10px'], ['peek-track', '10px'], ['device', '10px']].map(([cls, want]) => {
+  const e = document.createElement(cls === 'device' || cls === 'peek-track' || cls === 'menu-item' ? 'button' : 'div');
+  e.className = cls;
+  if (cls === 'device') { const p = document.createElement('div'); p.className = 'devices-pop'; p.appendChild(e); document.body.appendChild(p); } else document.body.appendChild(e);
+  const l = kitLook(e);
+  (e.parentElement === document.body ? e : e.parentElement).remove();
+  const pop = ['jam-pop', 'tooltip', 'selection-bar', 'remote-pill'].includes(cls);
+  return [cls, { radius: l.radius, ok: (l.radius === want || (want === '9999px' && parseInt(l.radius) >= 999)) && (!pop || l.kit) }];
+})))
+'@) | ConvertFrom-Json
+    foreach ($p in $rules.PSObject.Properties) { Check "overlays" "rule: .$($p.Name)" $p.Value.ok "radius $($p.Value.radius)" }
+  }
+
   # ---------------------------------------------------------------- run ----
 
   if ($CloseToTrayOff) {
@@ -1000,6 +1315,9 @@ JSON.stringify((() => {
     Launch; Connect
     foreach ($name in $Screens) { if ($name -and $SURFACES.Contains($name)) { RunSurface $name } }
     if ($Screens -contains "layout") { LayoutRun }
+    if ($Screens -contains "entry") { EntryRun }
+    if ($Screens -contains "settings") { SettingsRun }
+    if ($Screens -contains "overlays") { OverlaysRun }
     if (-not $SkipExtras) { ShellExtras }
   }
 } finally {
