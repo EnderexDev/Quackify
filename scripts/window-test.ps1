@@ -369,6 +369,10 @@ try {
 
   # Reloads the page with the recorder set to cfg (block, fake, storage), then waits for $ready.
   function Reload($cfg, [string]$ready) {
+    # The account may be playing on another device while a run goes (its owner listening): a page
+    # hears that playback and would write it into the Dev profile's listening history. Unless a
+    # section sets its own freeze, those writes are dropped (cfg.memory keys still win).
+    if ($cfg -is [hashtable] -and -not $cfg.ContainsKey("freeze")) { $cfg = $cfg.Clone(); $cfg.freeze = @("listening", "recentlyPlayed") }
     Send "Page.enable" | Out-Null
     if ($script:recorderId) { Send "Page.removeScriptToEvaluateOnNewDocument" @{ identifier = $script:recorderId } | Out-Null }
     $src = $script:recorder.Replace("__CFG__", ($cfg | ConvertTo-Json -Compress -Depth 10))
@@ -1147,7 +1151,10 @@ JSON.stringify((() => {
   function HomeCfg($case, [hashtable]$extra = @{}) {
     $storage = @{ lang = "pt"; listening = $case.json; homeLayout = $null; sidebarCollapsed = "1"; panel = $null }
     foreach ($k in $extra.Keys) { $storage[$k] = $extra[$k] }
-    @{ block = ($BLOCK_DRAG + $WINDOW_CMDS + $HOME_BLOCK); fake = @{}; storage = $storage; memory = $HOME_MEM }
+    # Nothing plays as far as the page knows: the account's real playback (someone listening on
+    # another device) would turn the hero's play into a pause and feed the history.
+    $idle = @{ connect = @{ local_device_id = "qt-local"; active_device_id = $null; devices = @(); playback = $null }; now_playing = $null }
+    @{ block = ($BLOCK_DRAG + $WINDOW_CMDS + $HOME_BLOCK); fake = @{ spotify_player_state = $idle }; events = @("connect", "now-playing", "player-event"); storage = $storage; memory = $HOME_MEM }
   }
 
   # The Home page as it is now: the pieces the brief names, their rects, colours and overflow.
@@ -1808,7 +1815,8 @@ JSON.stringify((() => {
   function BlurRun {
     "--- blur cost (cards over the moving aura)"
     SetSize 1280 800
-    Reload @{ block = @($BLOCK_DRAG + $WINDOW_CMDS); fake = @{}; storage = @{ lang = "pt"; panel = $null } } ".rail"
+    # freeze: the account's real playback, heard by this page, never reaches the profile's history.
+    Reload @{ block = @($BLOCK_DRAG + $WINDOW_CMDS); fake = @{}; storage = @{ lang = "pt"; panel = $null }; freeze = @("listening", "recentlyPlayed") } ".rail"
     Send "Emulation.setFocusEmulationEnabled" @{ enabled = $true } | Out-Null
     Eval "window.dispatchEvent(new Event('focus'))" | Out-Null
     Start-Sleep 1

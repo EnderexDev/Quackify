@@ -16,6 +16,12 @@ $T3_HOLD = @("spotify_play_context", "spotify_play_tracks", "spotify_resume", "s
   "spotify_next", "spotify_previous", "spotify_song_radio", "spotify_edit_playlist", "spotify_rootlist_change", "spotify_create_playlist",
   "jam_start")
 
+# The page sees nothing playing but what a check gives it: the account may be playing on another
+# device during a run (its owner listening), and that playback would turn a page's play into a
+# pause. The player's events from Rust are answered by the recorder (cfg.events), never heard.
+$T3_IDLE = @{ connect = @{ local_device_id = "t3-local"; active_device_id = $null; devices = @(); playback = $null }; now_playing = $null }
+$T3_EVENTS = @("connect", "now-playing", "player-event")
+
 # Installed after each reload, around the recorder's fetch: GraphQL writes held back by op (logged in
 # __t3.ops), answers and failures given in the app's place per command (__t3.answer, __t3.fail), and
 # the page measures the checks read.
@@ -184,10 +190,10 @@ function CollectionsRun {
     if ($size -eq "1280") {
       # Your Library and the queue open: the narrowest page column at this size.
       SetSize 1280 800
-      Reload @{ block = $hold; fake = @{}; storage = @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } ".rail"
+      Reload @{ block = $hold; fake = @{ spotify_player_state = $T3_IDLE }; events = $T3_EVENTS; storage = @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } ".rail"
     } else {
       SetSize 960 620
-      Reload @{ block = $hold; fake = @{}; storage = @{ lang = "pt"; sidebarCollapsed = $null; panel = $null } } ".rail"
+      Reload @{ block = $hold; fake = @{ spotify_player_state = $T3_IDLE }; events = $T3_EVENTS; storage = @{ lang = "pt"; sidebarCollapsed = $null; panel = $null } } ".rail"
     }
     Lib
 
@@ -449,7 +455,7 @@ function CollectionsRun {
       $now = @{ uri = $s.uri; name = $s.name; artists = [object[]]$artists; album = $(if ($s.album) { $s.album } else { @{ uri = ""; name = "Test album" } }); image = $null; duration_ms = $(if ($s.ms) { $s.ms } else { 200000 }) }
       $state = @{ connect = @{ local_device_id = "t3-local"; active_device_id = $null; devices = @(); playback = $null }; now_playing = $now }
       $storage = if ($size -eq "1280") { @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } else { @{ lang = "pt"; sidebarCollapsed = $null; panel = $null } }
-      Reload @{ block = $hold; fake = @{ spotify_player_state = $state }; storage = $storage } ".rail"
+      Reload @{ block = $hold; fake = @{ spotify_player_state = $state }; events = $T3_EVENTS; storage = $storage } ".rail"
       Lib
       if ($s.answer) { Eval "window.__t3.answer['$($s.uri)'] = $($s.answer); 1" | Out-Null }
       if ($s.fail) { Eval "window.__t3.fail['$($s.uri)'] = '$($s.fail)'; 1" | Out-Null }
