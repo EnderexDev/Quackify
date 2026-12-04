@@ -1,31 +1,84 @@
 // The window's own title bar pieces, for a Tauri 2 window with decorations off: the three window
-// buttons, the strip that holds them on a screen without a top bar, and the resize edge at the top.
+// buttons, the strip that holds them on a screen without a top bar, the resize edge at the top, and
+// the layer that keeps the buttons and the drag area usable while a full-window overlay is open.
 // Written to be copied as is into the other Quack apps, with kit.css; its labels go through t().
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type MouseEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "../i18n";
 
 const win = getCurrentWindow();
 
-/** Whether the window is maximised or fullscreen, kept up to date as it is resized. */
-function useWindowState(): { max: boolean; full: boolean } {
-  const [state, setState] = useState({ max: false, full: false });
-  useEffect(() => {
-    let alive = true;
-    const read = () =>
-      Promise.all([win.isMaximized(), win.isFullscreen()]).then(
-        ([max, full]) => alive && setState((s) => (s.max === max && s.full === full ? s : { max, full })),
-        () => {},
-      );
-    read();
-    const off = win.onResized(read);
-    return () => {
-      alive = false;
-      off.then((f) => f());
-    };
-  }, []);
-  return state;
+// ---- The window's state: one store and one Resized listener for every piece that shows it ----
+
+type WindowState = { max: boolean; full: boolean };
+let windowState: WindowState = { max: false, full: false };
+const stateListeners = new Set<() => void>();
+let resized: Promise<() => void> | null = null;
+let reads = 0;
+
+function readWindowState() {
+  const mine = ++reads;
+  Promise.all([win.isMaximized(), win.isFullscreen()]).then(
+    ([max, full]) => {
+      // Only the newest read counts: an older one landing late would show a state already gone.
+      if (mine !== reads || (max === windowState.max && full === windowState.full)) return;
+      windowState = { max, full };
+      stateListeners.forEach((f) => f());
+    },
+    () => {},
+  );
 }
+
+function subscribeWindowState(f: () => void) {
+  stateListeners.add(f);
+  if (!resized) {
+    resized = win.onResized(readWindowState);
+    readWindowState();
+  }
+  return () => {
+    stateListeners.delete(f);
+    if (stateListeners.size === 0 && resized) {
+      const off = resized;
+      resized = null;
+      off.then((stop) => stop());
+    }
+  };
+}
+
+/** Whether the window is maximised or fullscreen, kept up to date as it is resized. */
+const useWindowState = () => useSyncExternalStore(subscribeWindowState, () => windowState);
+
+// ---- Full-window overlays (a dialog, a command palette): they cover the bar, so WindowLayer
+// draws the buttons and the drag area above them while one is open ----
+
+let modals = 0;
+const modalListeners = new Set<() => void>();
+const notifyModals = () => modalListeners.forEach((f) => f());
+
+/**
+ * Called by every overlay that covers the whole window (its backdrop), while it is open: the
+ * window's buttons and drag area stay usable above it, as Windows' own frame was.
+ */
+export function useWindowModal(open = true) {
+  useEffect(() => {
+    if (!open) return;
+    modals++;
+    notifyModals();
+    return () => {
+      modals--;
+      notifyModals();
+    };
+  }, [open]);
+}
+
+const useModalOpen = () =>
+  useSyncExternalStore(
+    (f) => {
+      modalListeners.add(f);
+      return () => modalListeners.delete(f);
+    },
+    () => modals > 0,
+  );
 
 /**
  * Minimise, maximise (restore when maximised) and close, in place of Windows' own: the window has
@@ -68,7 +121,11 @@ export function WindowControls() {
   );
 }
 
-/** The top of a screen with no top bar (the splash, the login): a place to drag from, and the buttons. */
+/**
+ * The top of a screen with no top bar (the splash, the login): a place to drag from, and the
+ * buttons. Fixed to the window's top, so put it last in the screen: the screen's own controls come
+ * first when tabbing.
+ */
 export function WindowStrip() {
   return (
     <div className="window-strip" data-tauri-drag-region>
@@ -98,5 +155,48 @@ export function WindowEdges() {
       <div className="window-edge top-left" onMouseDown={grab("NorthWest")} aria-hidden />
       <div className="window-edge top-right" onMouseDown={grab("NorthEast")} aria-hidden />
     </>
+  );
+}
+
+type Place = { bar: DOMRect; controls: DOMRect };
+
+/**
+ * Once per window (main.tsx), next to WindowEdges. While an overlay registered with useWindowModal
+ * is open, it lays a drag area over the bar that holds the window buttons and a second set of
+ * buttons exactly over the first, above every overlay. The bar is the outermost run of
+ * data-tauri-drag-region elements around the screen's .window-controls.
+ */
+export function WindowLayer() {
+  const open = useModalOpen();
+  const [place, setPlace] = useState<Place | null>(null);
+  useEffect(() => {
+    if (!open) {
+      setPlace(null);
+      return;
+    }
+    const measure = () => {
+      const controls = [...document.querySelectorAll<HTMLElement>(".window-controls")].find((el) => !el.closest(".window-layer"));
+      if (!controls) return setPlace(null);
+      let bar: HTMLElement = controls;
+      for (let el = controls.parentElement; el?.hasAttribute("data-tauri-drag-region"); el = el.parentElement) bar = el;
+      setPlace({ bar: bar.getBoundingClientRect(), controls: controls.getBoundingClientRect() });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [open]);
+  if (!open || !place) return null;
+  const { bar, controls } = place;
+  return (
+    <div className="window-layer">
+      <div
+        className="window-layer-drag"
+        data-tauri-drag-region
+        style={{ left: bar.left, top: bar.top, width: bar.width, height: bar.height }}
+      />
+      <div className="window-layer-controls" style={{ left: controls.left, top: controls.top }}>
+        <WindowControls />
+      </div>
+    </div>
   );
 }

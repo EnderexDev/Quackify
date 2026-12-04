@@ -68,6 +68,8 @@
   --accent: #f2b705;
   --accent-2: #d99a00;
   --scrim: rgba(20, 18, 12, 0.35);
+  /* The kit's panels (kit.css). */
+  --kit-shadow-color: rgba(0, 0, 0, 0.1);
   --scrollbar: rgba(0, 0, 0, 0.2);
   --scrollbar-hover: rgba(0, 0, 0, 0.32);
   --aura-opacity: 0.35;

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
+import { useWindowModal } from "./WindowControls";
 
 const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
@@ -22,6 +23,8 @@ export function Dialog({
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  // Its backdrop covers the window's title bar: the window buttons stay usable above it.
+  useWindowModal();
   const close = () => !busy && onClose();
   const closeRef = useRef(close);
   closeRef.current = close;

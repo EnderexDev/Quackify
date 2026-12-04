@@ -133,11 +133,11 @@ function App() {
   if (status === null) {
     return (
       <div className="splash" role="status">
-        <WindowStrip />
         <div className="splash-ring">
           <AppLogo size={56} />
         </div>
         <p className="muted small">{t("Connecting to Spotify…")}</p>
+        <WindowStrip />
       </div>
     );
   }
@@ -462,7 +462,6 @@ function Login({ onLoggedIn, onWebPlayer }: { onLoggedIn: (s: Status) => void; o
 
   return (
     <div className="login">
-      <WindowStrip />
       <AppLogo size={88} className="login-logo" />
       <h1>Quackify</h1>
       <p className="muted">{t("Your music, in a quack.")}</p>
@@ -493,6 +492,8 @@ function Login({ onLoggedIn, onWebPlayer }: { onLoggedIn: (s: Status) => void; o
           {t("Open the web player")}
         </button>
       </div>
+      {/* Last, though it shows at the top: Tab reaches the login first. */}
+      <WindowStrip />
     </div>
   );
 }

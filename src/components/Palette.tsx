@@ -15,6 +15,7 @@ import { useContextMenu } from "./ContextMenu";
 import { Cover } from "./Cover";
 import { CloseIcon, MoreIcon, PlayIcon, QueueIcon, SearchIcon } from "./icons";
 import { cardMenu, trackMenu } from "./menus";
+import { useWindowModal } from "./WindowControls";
 
 const DEBOUNCE_MS = 200;
 const MAX_RESULTS = 5;
@@ -89,6 +90,8 @@ const remember = (uri: string) => {
 export function Palette({ initialTerm = "", onClose, commands }: { initialTerm?: string; onClose: () => void; commands: PaletteCommand[] }) {
   const nav = useNav();
   const openMenu = useContextMenu();
+  // Its backdrop covers the window's title bar: the window buttons stay usable above it.
+  useWindowModal();
   const [term, setTerm] = useState(initialTerm);
   const [settled, setSettled] = useState(initialTerm.trim());
   const [results, setResults] = useState<Results | null>(null);

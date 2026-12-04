@@ -18,6 +18,7 @@ import { useContextMenu } from "./ContextMenu";
 import { Cover } from "./Cover";
 import { HeartIcon, HeartOutlineIcon, MoreIcon, PlayIcon, QueueIcon } from "./icons";
 import { cardMenuHandler } from "./menus";
+import { useWindowModal } from "./WindowControls";
 
 /** How many songs the preview lists. */
 const SHOWN = 6;
@@ -45,6 +46,8 @@ export function PeekLayer() {
 
 function PeekPanel({ peek }: { peek: PeekOpen }) {
   const { card, rect, cover, mode } = peek;
+  // It covers the whole window, title bar included: the window buttons stay usable above it.
+  useWindowModal();
   const nav = useNav();
   const player = usePlayer();
   const openMenu = useContextMenu();

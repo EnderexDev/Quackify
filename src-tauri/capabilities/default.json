@@ -9,12 +9,6 @@
     "core:window:allow-set-fullscreen",
     "core:window:allow-start-dragging",
     "updater:default",
-    "log:default",
-    "core:window:allow-minimize",
-    "core:window:allow-toggle-maximize",
-    "core:window:allow-internal-toggle-maximize",
-    "core:window:allow-close",
-    "core:window:allow-is-maximized",
-    "core:window:allow-start-resize-dragging"
+    "log:default"
   ]
 }

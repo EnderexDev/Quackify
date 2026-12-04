@@ -28,8 +28,6 @@ export class Crash extends Component<{ children: ReactNode }, State> {
     if (error === null) return this.props.children;
     return (
       <div className="crash state" role="alert">
-        {/* The main window has no frame: without these, a crash would leave no way to close it. */}
-        {isMain && <WindowStrip />}
         <span className="state-icon danger" aria-hidden>
           !
         </span>
@@ -58,6 +56,9 @@ export class Crash extends Component<{ children: ReactNode }, State> {
             {t("Copy details")}
           </button>
         </div>
+        {/* The main window has no frame: without these, a crash would leave no way to close it.
+            Last, though it shows at the top: Tab reaches Reload first. */}
+        {isMain && <WindowStrip />}
       </div>
     );
   }

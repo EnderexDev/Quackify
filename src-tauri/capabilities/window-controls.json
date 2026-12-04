@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "window-controls",
+  "description": "The main window's own title bar (decorations off): its minimise, maximise and close buttons and its top resize edge (WindowControls.tsx). Dragging it is core:window:allow-start-dragging in default.json; reading the state and the double click come with core:default.",
+  "windows": ["main"],
+  "permissions": [
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-start-resize-dragging"
+  ]
+}
