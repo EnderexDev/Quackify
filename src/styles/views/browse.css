@@ -1,4 +1,44 @@
-/* Browse, "Show all", recent searches */
+/* Browse, "Show all", recent searches; and the head of the pages of Your Library, search,
+   Explore, a genre, "Show all" and a profile. */
+
+/* A page's head (layout spec, 04/12/26): the big title with its dim part (.kit-title, .kit-dim)
+   on the left; its counts as big thin numbers (.kit-stat) on the right, under it when narrow. */
+.view-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px 28px;
+  min-width: 0;
+  margin: 10px 0 18px;
+}
+
+.view-title {
+  flex: 1 1 260px;
+  min-width: 0;
+  /* A long name or search term with no spaces breaks instead of widening the page. */
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  padding-bottom: 2px;
+}
+
+.view-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  min-width: 0;
+}
+
+/* A row of filters or quick links as the kit's pills. */
+.view-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
 
 .shelf-head {
   display: flex;
@@ -79,27 +119,44 @@
   margin: 0 -10px;
 }
 
+/* Remove, on a recent search: the card's corner button (the kit's 28px square), over the cover,
+   so dark glass in both themes. Shown with the mouse on the card or the keyboard on it. */
 .card-remove {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: rgba(0, 0, 0, 0.7);
-  color: var(--text);
-  font-size: 18px;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0 0 2px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 17px;
   line-height: 1;
   opacity: 0;
-  transition: opacity 0.15s;
+  transition:
+    opacity var(--t-fast),
+    background var(--t-fast);
 }
 
-.card:hover .card-remove {
+.card:hover .card-remove,
+.card:focus-within .card-remove {
   opacity: 1;
 }
 
 .card-remove:hover {
-  background: #000;
+  background: rgba(0, 0, 0, 0.8);
+}
+
+/* The grids of these pages sit on the page's edges (each card is a floating card now) with the
+   kit's gap. */
+.search .card-grid,
+.cards-page .card-grid {
+  margin: 0;
+  gap: var(--kit-gap);
 }
 
 /* Page titles: 30/750 at a fixed size, two lines at most (spec "Forma, espaço, tipo"). */
@@ -126,13 +183,30 @@
 }
 
 .search-start .recent-searches {
-  margin-bottom: 32px;
+  margin-bottom: 22px;
+}
+
+/* Recent searches: one row of floating cards, with room for their shadow and lift. */
+.recent-searches .card-row {
+  column-gap: var(--kit-gap);
+  padding: 6px 10px 18px;
+  margin: -6px -10px -12px;
+}
+
+/* Browse all and each section of Explore: tiles in a floating card. */
+.category-card .shelf-head {
+  margin-bottom: 14px;
+}
+
+.category-card,
+.category-card.shelf {
+  margin-bottom: 16px;
 }
 
 .category-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 12px;
+  gap: var(--kit-gap);
 }
 
 /* Explore's sections show one row until "Show all". */
@@ -144,17 +218,14 @@
 }
 
 .mood-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin: -6px 0 24px;
+  margin: -4px 0 18px;
 }
 
 .category {
   position: relative;
   aspect-ratio: 1.45;
   min-height: 90px;
-  border-radius: var(--r-md);
+  border-radius: 14px;
   overflow: hidden;
   text-align: left;
   color: #fff;
@@ -207,12 +278,19 @@
   background: linear-gradient(180deg, var(--tint), color-mix(in srgb, var(--tint) 35%, transparent));
 }
 
-.genre-band .page-title {
+/* The band is the genre's own colour in both themes: the title stays white, its dim part too. */
+.genre-band .kit-title {
   position: relative;
   z-index: 1;
+  max-width: calc(100% - 190px);
   margin: 0;
   color: #fff;
+  overflow-wrap: anywhere;
   text-shadow: 0 1px 12px rgba(0, 0, 0, 0.25);
+}
+
+.genre-band .kit-dim {
+  color: rgba(255, 255, 255, 0.6);
 }
 
 .genre-art {

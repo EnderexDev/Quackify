@@ -1,25 +1,65 @@
-/* Search */
+/* Search: the big title with the term dimmed, the kinds as pills on a small floating bar, then
+   the top result and the songs as floating cards side by side, and the shelves. */
+
+/* The head and the pills sit above the result's .page: the same side padding as a page. */
+.search-head {
+  margin: 10px 8px 14px;
+}
+
+/* The kinds: a floating bar of pills that stays at the top of the page column while the results
+   scroll under it (it was a solid band across the column before the layout of 04/12/26). The
+   kit's popup glass, which needs no blur to read over cards. */
+.search-tabs {
+  position: sticky;
+  top: 6px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  margin: 0 8px 12px;
+  padding: 4px;
+  border-radius: 19px;
+  border: 1px solid var(--line);
+  background: var(--glass-strong);
+  box-shadow: 0 10px 30px var(--kit-shadow-color);
+}
+
+.search-tabs .kit-pill:not(.on) {
+  background: transparent;
+  border-color: transparent;
+}
+
+.search-tabs .kit-pill:not(.on):hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
 
 .search-top {
   display: grid;
   /* Side by side when there is room, stacked when the page is narrow. */
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
-  gap: 24px;
-  margin-bottom: 28px;
+  gap: var(--kit-gap) 14px;
+  margin-bottom: 26px;
+}
+
+/* The title above the card, and the card down to the songs' height. */
+.top-result-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .top-result {
-  position: relative;
+  flex: 1;
   padding: 20px;
-  border-radius: 10px;
-  background: var(--panel-2);
   cursor: pointer;
-  height: calc(100% - 38px);
-  transition: background 0.15s;
+  transition: background var(--t-fast);
 }
 
 .top-result:hover {
-  background: var(--hover);
+  background: color-mix(in srgb, var(--kit-panel-bg, var(--surface-2)) 70%, var(--surface-3));
 }
 
 .top-cover {
@@ -30,9 +70,11 @@
 }
 
 .top-title {
-  font-size: 30px;
-  font-weight: 800;
-  margin-bottom: 6px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+  padding-right: 60px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -47,11 +89,15 @@
   white-space: nowrap;
 }
 
+/* The kind: a small pill of light glass. */
 .pill {
-  background: rgba(0, 0, 0, 0.4);
+  flex: none;
   padding: 3px 10px;
-  border-radius: 12px;
-  font-weight: 700;
+  border-radius: var(--kit-r-pill);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .top-play {
@@ -62,6 +108,7 @@
   transition: opacity 0.15s;
 }
 
-.top-result:hover .top-play {
+.top-result:hover .top-play,
+.top-result:focus-within .top-play {
   opacity: 1;
 }

@@ -40,22 +40,38 @@ export function Search({ term, tab = "all" }: { term: string; tab?: SearchTab })
   if (!settled) {
     return (
       <div className="page search-start">
+        <header className="view-head">
+          <h1 className="kit-title view-title">{t("Search")}</h1>
+        </header>
         <RecentSearches />
         <BrowseAll />
       </div>
     );
   }
   return (
-    <>
-      <div className="search-tabs">
+    <div className="search-view">
+      {/* The big title with the term dimmed, then the kinds as pills on a small floating bar that
+          stays at the top while the results scroll. */}
+      <header className="view-head search-head">
+        <h1 className="kit-title view-title">
+          {t("Results for")} <span className="kit-dim">{settled}</span>
+        </h1>
+      </header>
+      <div className="search-tabs" role="tablist" aria-label={t("Search")}>
         {tabs().map((x) => (
-          <button key={x.id} className={`chip ${tab === x.id ? "on" : ""}`} onClick={() => nav.replace({ page: "search", term, tab: x.id })}>
+          <button
+            key={x.id}
+            role="tab"
+            aria-selected={tab === x.id}
+            className={`kit-pill ${tab === x.id ? "on" : ""}`}
+            onClick={() => nav.replace({ page: "search", term, tab: x.id })}
+          >
             {x.label}
           </button>
         ))}
       </div>
       {tab === "all" ? <Results term={settled} /> : <TabResults key={`${tab}:${settled}`} tab={tab} term={settled} />}
-    </>
+    </div>
   );
 }
 
@@ -103,7 +119,7 @@ function TabPages({ tab, term, first }: { tab: Exclude<SearchTab, "all">; term: 
   return (
     <div className="page search">
       {empty && <Empty title={t("Nothing for “{term}”", { term })} text={t("Check the spelling, or try fewer words.")} />}
-      {tab === "tracks" ? (
+      {empty ? null : tab === "tracks" ? (
         <TrackList
           tracks={page.tracks}
           contextUri={null}
@@ -183,8 +199,8 @@ function Results({ term }: { term: string }) {
     !top && !data.tracks.length && !data.artists.length && !data.albums.length && !data.playlists.length && !data.podcasts.length;
   if (nothing) {
     return (
-      <div className="page center">
-        <p className="muted">{t("No results for “{term}”.", { term })}</p>
+      <div className="page">
+        <Empty title={t("Nothing for “{term}”", { term })} text={t("Check the spelling, or try fewer words.")} />
       </div>
     );
   }
@@ -196,7 +212,7 @@ function Results({ term }: { term: string }) {
           <section className="top-result-wrap">
             <h2>{t("Top result")}</h2>
             <div
-              className="top-result"
+              className="top-result kit-card"
               onClick={() => {
                 remember(top.uri);
                 nav.open(top.uri);

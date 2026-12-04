@@ -68,7 +68,8 @@ param(
   [string]$AppArgs = "--minimized",
   # The Tauri label of the window under test.
   [string]$WindowLabel = "main",
-  # "layout": the main window's layout (LayoutRun), apart from the title bar checks.
+  # "layout": the main window's layout (LayoutRun), apart from the title bar checks. "browse" (not
+  # run by default): the browse pages (BrowseRun).
   [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
@@ -973,6 +974,339 @@ JSON.stringify((() => {
     Check "layout" "profile storage restored" ($now.panel -eq $script:keptStorage.panel -and $now.sidebarCollapsed -eq $script:keptStorage.sidebarCollapsed) "panel=$($now.panel) sidebarCollapsed=$($now.sidebarCollapsed) (before: panel=$($script:keptStorage.panel) sidebarCollapsed=$($script:keptStorage.sidebarCollapsed))"
   }
 
+  # ---------------------------------------------------------------- browse ----
+  # The browse pages in the new layout (layout spec "Layout novo", 04/12/26; task T4): the full
+  # library page, search, Explore, a genre, "Show all" and the profile (yours and someone else's).
+  # Each page is reached by a click from inside the page, checked for its pieces (the big title
+  # with its dim part, the counts as big thin numbers, the pills, the floating cards, the corner
+  # button), for overflow and overlap, and captured in both themes, at 1280x800 with Your Library
+  # and the queue open (the narrowest page column at that size) and at 960x620.
+  # Nothing reaches the account: play calls are held back by the recorder, and the writes that go
+  # through spotify_query (recent searches, follow) are answered here, never sent (the guard proves
+  # itself with a probe op first). New playlist only opens its dialog. The library page's saved
+  # view, sort and group are read from the profile first and written back at the end.
+
+  $script:t4Guard = @'
+(() => {
+  const W = ["saveRecentSearches", "removeRecentSearches", "followUsers", "unfollowUsers", "__t4probe"];
+  const writes = (window.__t4Writes = []);
+  const prev = window.fetch;
+  const text = (b) => (typeof b === "string" ? b : b instanceof ArrayBuffer ? new TextDecoder().decode(b) : ArrayBuffer.isView(b) ? new TextDecoder().decode(b) : "");
+  window.fetch = function (input, init) {
+    const url = typeof input === "string" ? input : (input && input.url) || "";
+    if (/^(?:https?:\/\/ipc\.localhost|ipc:\/\/localhost)\/spotify_query/.test(url)) {
+      let op = null;
+      try { op = JSON.parse(text(init && init.body)).op; } catch (e) { op = "__unreadable__"; }
+      // A body this guard cannot read is held back too: it might be a write.
+      if (W.includes(op) || op === "__unreadable__") {
+        writes.push(op);
+        return Promise.resolve(new Response("null", { headers: { "Tauri-Response": "ok", "Content-Type": "application/json" } }));
+      }
+    }
+    return prev(input, init);
+  };
+  return true;
+})()
+'@
+
+  # The page in .main under $root: its title, its counts, what sticks out of the page column and
+  # what overlaps, and any piece of it painted in the accent (only play, playing and the heart may).
+  $script:t4Check = @'
+((rootSel) => {
+  const main = document.querySelector('.main'); const m = main.getBoundingClientRect();
+  const root = document.querySelector(rootSel);
+  if (!root) return { missing: true, crumb: (document.querySelector('.topbar-crumb') || {}).innerText };
+  const sels = '.view-head,.view-title,.view-stats,.kit-stat,.kit-card,.search-tabs,.library-page-tools,.library-page-tools > *,.genre-band,.profile-hero,.card-grid,.category-grid,.mood-chips,.tracklist,.shelf-head';
+  const all = [...root.querySelectorAll(sels)].concat(root.matches(sels) ? [root] : []).concat([...document.querySelectorAll('.main .search-head, .main .search-tabs')]);
+  const out = all.filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.left < m.left - 1 || b.right > m.right + 1); }).slice(0, 5).map((e) => e.className);
+  const q = (s) => document.querySelector('.main ' + s);
+  const ov = (a, b) => { if (!a || !b) return false; const x = a.getBoundingClientRect(), y = b.getBoundingClientRect(); return x.width && y.width && x.right > y.left + 0.5 && x.left < y.right - 0.5 && x.bottom > y.top + 0.5 && x.top < y.bottom - 0.5; };
+  const pairs = [['.view-title', '.view-stats'], ['.search-head', '.search-tabs'], ['.profile-avatar', '.profile-text'], ['.profile-text', '.profile-hero .kit-corner-btn'], ['.top-result-wrap', '.search-songs'], ['.view-head', '.library-page-tools'], ['.genre-band .kit-title', '.genre-art']];
+  const hits = pairs.filter(([a, b]) => ov(q(a), q(b))).map((p) => p.join(' / '));
+  const stats = [...root.querySelectorAll('.kit-stat')];
+  const statOut = stats.filter((s) => { const b = s.getBoundingClientRect(); return b.right > m.right + 1 || s.querySelector('.kit-stat-value').scrollWidth > s.getBoundingClientRect().width + 1; }).length;
+  const title = root.querySelector('.kit-title'); const dim = title && title.querySelector('.kit-dim');
+  const tc = title && getComputedStyle(title);
+  const toRgb = (h) => /^#[0-9a-f]{6}$/i.test(h) ? 'rgb(' + parseInt(h.slice(1, 3), 16) + ', ' + parseInt(h.slice(3, 5), 16) + ', ' + parseInt(h.slice(5, 7), 16) + ')' : h;
+  const accent = toRgb(getComputedStyle(document.documentElement).getPropertyValue('--accent').trim());
+  const yellow = [...root.querySelectorAll('.kit-pill, .kit-seg-btn, .kit-seg-pill, .kit-corner-btn, .profile-avatar, .kit-card, .view-head *, .search-tabs, .pill, .card-remove')].filter((e) => getComputedStyle(e).backgroundColor === accent || getComputedStyle(e).color === accent).map((e) => e.className);
+  return {
+    overflow: main.scrollWidth - main.clientWidth, doc: document.documentElement.scrollWidth - innerWidth, out, hits, statOut, yellow,
+    title: title ? { text: title.innerText.replace(/\s+/g, ' '), size: tc.fontSize, weight: tc.fontWeight, color: tc.color, dim: dim ? dim.innerText : null, dimColor: dim ? getComputedStyle(dim).color : null, lines: Math.round(title.getBoundingClientRect().height / parseFloat(tc.lineHeight)) } : null,
+    stats: stats.map((s) => { const v = s.querySelector('.kit-stat-value'); const cs = getComputedStyle(v); return [s.querySelector('.kit-stat-label').innerText, v.innerText, cs.fontSize, cs.fontWeight]; }),
+    cards: root.querySelectorAll('.kit-card').length,
+    crumb: (document.querySelector('.topbar-crumb') || {}).innerText,
+  };
+})
+'@
+
+  # Runs the guard after a reload, and proves it holds a write back: a probe op must land in
+  # __t4Writes, not reach the app.
+  function T4Guard {
+    Eval $script:t4Guard | Out-Null
+    $held = [bool](Eval "(async () => { await window.__TAURI_INTERNALS__.invoke('spotify_query', { op: '__t4probe', variables: {}, locale: 'pt' }).catch(() => {}); return __t4Writes.includes('__t4probe'); })()")
+    Check "browse" "write guard holds the probe" $held
+    if (-not $held) { throw "the write guard did not hold the probe op back: stopping before any click that could write" }
+  }
+
+  function T4Wait([string]$expr, [int]$seconds = 15) { WaitFor $expr $seconds }
+
+  # The checks of one page; $expect: dim (regex for the title's dim part, "" for none), stats (the
+  # least number of big numbers), cards (the least number of floating cards).
+  function T4Page([string]$size, [string]$page, [string]$root, $expect) {
+    $r = Eval "JSON.stringify(($($script:t4Check))('$root'))" | ConvertFrom-Json
+    if ($r.missing) { Check "browse" "$size $page reached" $false "no $root, crumb '$($r.crumb)'"; return }
+    Check "browse" "$size $page reached" $true "crumb '$($r.crumb -replace '\s+', ' ')'"
+    $t = $r.title
+    $dimOk = if ($expect.dim) { $t.dim -and $t.dim -match $expect.dim -and $t.dimColor -ne $t.color } else { $true }
+    Check "browse" "$size $page big title" ($t -and $t.size -eq "34px" -and $t.weight -eq "600" -and $dimOk -and $t.lines -le 2) "$(if ($t) { "'$($t.text)' $($t.size)/$($t.weight), dim '$($t.dim)' $($t.dimColor) on $($t.color), $($t.lines) line(s)" } else { 'none' })"
+    if ($expect.stats) {
+      $good = @($r.stats | ? { $_[2] -eq "44px" -and $_[3] -eq "300" -and $_[1] -match '^\d' }).Count
+      Check "browse" "$size $page big numbers" ($good -ge $expect.stats -and $good -eq @($r.stats).Count -and $r.statOut -eq 0) "$(($r.stats | % { "$($_[0]): $($_[1]) ($($_[2])/$($_[3]))" }) -join '; '), cut or outside: $($r.statOut)"
+    }
+    if ($expect.cards) { Check "browse" "$size $page floating cards" ($r.cards -ge $expect.cards) "$($r.cards) .kit-card" }
+    Check "browse" "$size $page no overflow" ($r.overflow -le 0 -and $r.doc -le 0 -and @($r.out).Count -eq 0) "page column $($r.overflow), page $($r.doc), outside: $($r.out -join ', ')"
+    Check "browse" "$size $page no overlap" (@($r.hits).Count -eq 0) ($r.hits -join ", ")
+    Check "browse" "$size $page no accent" (@($r.yellow).Count -eq 0) ($r.yellow -join ", ")
+  }
+
+  function T4Shots([string]$name) {
+    foreach ($theme in "dark", "light") { SetTheme $theme; Shot "browse-$name-$theme" }
+    SetTheme "dark"
+  }
+
+  # Search through the title bar's pill and the palette, as a person does (Ctrl Enter: every result).
+  function T4Search([string]$term) {
+    Eval "(async () => { document.querySelector('.topbar-search').click(); await new Promise((r) => setTimeout(r, 400)); const i = document.querySelector('.palette input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, '$term'); i.dispatchEvent(new Event('input', { bubbles: true })); await new Promise((r) => setTimeout(r, 900)); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); })()" | Out-Null
+    Start-Sleep -Milliseconds 600
+  }
+
+  $script:t4Sel = "(s, v) => { const e = document.querySelector(s); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, v); e.dispatchEvent(new Event('change', { bubbles: true })); }"
+
+  function T4Library([string]$size) {
+    $open = "(document.querySelector('.sidebar .sidebar-title') || document.querySelector('.rail .side-kind')).click()"
+    Click $open
+    $ok = T4Wait "!!document.querySelector('.library-page .kit-stat') && !!document.querySelector('.library-page .card, .library-page .library-row')" 20
+    Check "browse" "$size library loads its items and counts" $ok
+    T4Page $size "library" ".library-page" @{ dim = "Sua Biblioteca"; stats = 1 }
+    $tools = Eval "JSON.stringify({ seg: document.querySelectorAll('.library-page .library-views.kit-seg .kit-seg-btn').length, selects: document.querySelectorAll('.library-page-tools select').length, search: !!document.querySelector('.library-page-tools .list-search input'), add: !!document.querySelector('.library-page .library-new'), h: [...document.querySelectorAll('.library-page-tools .list-sort-pill, .library-page-tools .list-search')].map((e) => Math.round(e.getBoundingClientRect().height)) })" | ConvertFrom-Json
+    Check "browse" "$size library tools as pills" ($tools.seg -eq 3 -and $tools.selects -eq 2 -and $tools.search -and $tools.add -and @($tools.h | ? { $_ -ne 30 }).Count -eq 0) "views $($tools.seg), selects $($tools.selects), search $($tools.search), new playlist $($tools.add), pill heights $($tools.h -join '/')"
+    # Grid (the start, from the storage the recorder answers), then list and compact.
+    $grid = Eval "JSON.stringify({ cards: document.querySelectorAll('.library-page .card-grid .card').length, drag: document.querySelectorAll('.library-page .card-grid .card[draggable=true]').length, pins: document.querySelectorAll('.library-page .card-pin').length, folders: document.querySelectorAll('.library-page .card .shape-folder').length })" | ConvertFrom-Json
+    Check "browse" "$size library grid of floating cards" ($grid.cards -gt 0 -and $grid.drag -gt 0) "cards $($grid.cards), draggable $($grid.drag), pinned $($grid.pins), folders (pile) $($grid.folders)"
+    T4Shots "library-grid-$size"
+    Click "document.querySelectorAll('.library-page .library-views .kit-seg-btn')[0].click()"
+    $list = Eval "JSON.stringify({ card: !!document.querySelector('.library-page .library-rows.kit-card.list'), rows: document.querySelectorAll('.library-page .library-row:not(.library-row-head)').length, drag: document.querySelectorAll('.library-page .library-row[draggable=true]').length, pins: document.querySelectorAll('.library-page .library-row .pin').length, on: document.querySelector('.library-page .library-views .kit-seg-btn.on').getAttribute('aria-label') })" | ConvertFrom-Json
+    Check "browse" "$size library list view in one card" ($list.card -and $list.rows -gt 0 -and $list.drag -gt 0) "card $($list.card), rows $($list.rows), draggable $($list.drag), pinned $($list.pins), on '$($list.on)'"
+    T4Page $size "library list" ".library-page" @{ dim = "Sua Biblioteca"; stats = 1 }
+    T4Shots "library-list-$size"
+    Click "document.querySelectorAll('.library-page .library-views .kit-seg-btn')[1].click()"
+    $compact = [bool](Eval "!!document.querySelector('.library-page .library-rows.kit-card.compact .library-row:not(.library-row-head)')")
+    Check "browse" "$size library compact view" $compact
+    # Sort and group: the choice applies (a new read, groups with names).
+    $n = Eval "__qtCalls.length"
+    Eval "($($script:t4Sel))('.library-page-tools select', 'Alphabetical')" | Out-Null
+    Start-Sleep -Milliseconds 1500
+    $sort = Eval "JSON.stringify({ v: document.querySelectorAll('.library-page-tools select')[0].value, reads: __qtCalls.slice($n).filter((c) => c === 'spotify_query').length })" | ConvertFrom-Json
+    Check "browse" "$size library sort fires" ($sort.v -eq "Alphabetical" -and $sort.reads -gt 0) "value $($sort.v), new reads $($sort.reads)"
+    Eval "(() => { const e = document.querySelectorAll('.library-page-tools select')[1]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'creator'); e.dispatchEvent(new Event('change', { bubbles: true })); })()" | Out-Null
+    $grouped = T4Wait "document.querySelectorAll('.library-page .library-group-name').length > 0" 15
+    Check "browse" "$size library group fires" $grouped "$(Eval "document.querySelectorAll('.library-page .library-group-name').length") groups"
+    T4Page $size "library grouped" ".library-page" @{ dim = "Sua Biblioteca"; stats = 1 }
+    Eval "(() => { const e = document.querySelectorAll('.library-page-tools select')[1]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'none'); e.dispatchEvent(new Event('change', { bubbles: true })); })()" | Out-Null
+    Eval "(() => { const e = document.querySelectorAll('.library-page-tools select')[0]; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(e, 'Recents'); e.dispatchEvent(new Event('change', { bubbles: true })); })()" | Out-Null
+    Start-Sleep -Milliseconds 800
+    # Search in the kind: a read with the text, and Escape clears it.
+    $n = Eval "__qtCalls.length"
+    Eval "(() => { const i = document.querySelector('.library-page-tools .list-search input'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, 'a'); i.dispatchEvent(new Event('input', { bubbles: true })); })()" | Out-Null
+    Start-Sleep -Milliseconds 1500
+    $typed = Eval "JSON.stringify({ v: document.querySelector('.library-page-tools .list-search input').value, reads: __qtCalls.slice($n).filter((c) => c === 'spotify_query').length })" | ConvertFrom-Json
+    Eval "document.querySelector('.library-page-tools .list-search input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))" | Out-Null
+    Start-Sleep -Milliseconds 500
+    $cleared = Eval "document.querySelector('.library-page-tools .list-search input').value"
+    Check "browse" "$size library search fires and Escape clears" ($typed.v -eq "a" -and $typed.reads -gt 0 -and $cleared -eq "") "typed '$($typed.v)', new reads $($typed.reads), after Escape '$cleared'"
+    # New playlist opens its dialog (closed with Escape, nothing made).
+    Click "document.querySelector('.library-page .library-new').click()"
+    $dlg = [bool](Eval "!!document.querySelector('.dialog-backdrop')")
+    Click $script:escKey
+    $gone = -not [bool](Eval "!!document.querySelector('.dialog-backdrop')")
+    Check "browse" "$size library New playlist opens its dialog" ($dlg -and $gone) "opened $dlg, closed by Escape $gone"
+    # A folder: its page, "Folder" dimmed and the count inside.
+    Click "document.querySelectorAll('.library-page .library-views .kit-seg-btn')[2].click()"
+    $hasFolder = [bool](Eval "(() => { const f = document.querySelector('.library-page .card .shape-folder'); if (!f) return false; f.closest('.card').click(); return true; })()")
+    if ($hasFolder) {
+      $ok = T4Wait "!!document.querySelector('.library-page .kit-stat') && /Pasta/.test((document.querySelector('.library-page .kit-dim') || {}).innerText || '')" 15
+      Check "browse" "$size folder page opens" $ok
+      T4Page $size "folder" ".library-page" @{ dim = "^Pasta$"; stats = 1 }
+      T4Shots "folder-$size"
+    } else { Note "no folder in the Dev account's playlists: the folder page was not reached" }
+  }
+
+  function T4SearchPages([string]$size) {
+    T4Search "rock"
+    $ok = T4Wait "!!document.querySelector('.search .top-result, .search .tracklist')" 20
+    Check "browse" "$size search shows results" $ok
+    T4Page $size "search" ".search-view" @{ dim = "^rock$"; cards = 1 }
+    $tabs = Eval "JSON.stringify((() => { const bar = document.querySelector('.search-tabs'), m = document.querySelector('.main').getBoundingClientRect(), b = bar.getBoundingClientRect(); return { pills: bar.querySelectorAll('.kit-pill').length, on: [...bar.querySelectorAll('.kit-pill.on')].map((e) => e.innerText), w: Math.round(b.width), main: Math.round(m.width), bg: getComputedStyle(bar).backgroundColor, radius: getComputedStyle(bar).borderTopLeftRadius }; })())" | ConvertFrom-Json
+    Check "browse" "$size search kinds as pills on a floating bar" ($tabs.pills -eq 8 -and @($tabs.on).Count -eq 1 -and $tabs.w -lt $tabs.main - 8) "pills $($tabs.pills), on '$($tabs.on -join ',')', bar $($tabs.w)px of the column's $($tabs.main)px, $($tabs.bg), radius $($tabs.radius)"
+    $top = Eval "JSON.stringify({ card: !!document.querySelector('.search .top-result.kit-card'), play: !!document.querySelector('.search .top-result .top-play'), songs: document.querySelectorAll('.search .search-songs .track-row').length })" | ConvertFrom-Json
+    Check "browse" "$size search top result card and songs" ($top.card -and $top.play) "top result card $($top.card), play $($top.play), song rows $($top.songs)"
+    T4Shots "search-$size"
+    # The pills stay at the top while the results scroll.
+    $stick = Eval "(async () => { const m = document.querySelector('.main'); m.scrollTop = 500; await new Promise((r) => setTimeout(r, 400)); const d = Math.round(document.querySelector('.search-tabs').getBoundingClientRect().top - m.getBoundingClientRect().top); const moved = m.scrollTop; m.scrollTop = 0; return moved + ' ' + d; })()"
+    $sp = "$stick".Split(" ")
+    Check "browse" "$size search pills stay at the top" ([int]$sp[0] -le 0 -or ([int]$sp[1] -ge 0 -and [int]$sp[1] -le 12)) "scrolled $($sp[0])px, bar $($sp[1])px under the column's top"
+    # The top result's play: held back by the recorder, and the result remembered (held back too).
+    $n = Eval "__qtCalls.length"
+    Click "document.querySelector('.search .top-result .top-play').click()"
+    $fired = Eval "JSON.stringify({ play: __qtCalls.slice($n).filter((c) => /spotify_play_context|spotify_resume|spotify_pause/.test(c)), saved: __t4Writes.includes('saveRecentSearches') })" | ConvertFrom-Json
+    Check "browse" "$size search top result play fires" (@($fired.play).Count -gt 0 -and $fired.saved) "held back: $($fired.play -join ','), recent search held back: $($fired.saved)"
+    # A kind: Artists.
+    Click "document.querySelectorAll('.search-tabs .kit-pill')[2].click()"
+    $ok = T4Wait "document.querySelectorAll('.search .card-grid .card').length > 0" 15
+    $on = Eval "document.querySelector('.search-tabs .kit-pill.on').innerText"
+    Check "browse" "$size search kind pill fires" ($ok -and $on -eq "Artistas") "on '$on', grid $ok"
+    T4Page $size "search artists" ".search-view" @{ dim = "^rock$" }
+    T4Shots "search-artists-$size"
+    # Profiles, and someone else's profile from there.
+    Click "document.querySelectorAll('.search-tabs .kit-pill')[7].click()"
+    $ok = T4Wait "document.querySelectorAll('.search .card-grid .card').length > 0" 15
+    if ($ok) {
+      Click "document.querySelector('.search .card-grid .card').click()"
+      $ok = T4Wait "!!document.querySelector('.profile .profile-hero .kit-stat')" 20
+      Check "browse" "$size someone's profile opens" $ok
+      T4Page $size "profile (someone)" ".profile" @{ stats = 2; cards = 1 }
+      $f = T4Wait "!!document.querySelector('.profile .save-btn:not(:disabled)')" 10
+      if ($f) {
+        $before = Eval "document.querySelector('.profile .save-btn').innerText"
+        Click "document.querySelector('.profile .save-btn').click()"
+        $after = Eval "document.querySelector('.profile .save-btn').innerText"
+        $w = Eval "JSON.stringify(__t4Writes.filter((o) => /followUsers|unfollowUsers/.test(o)))"
+        Check "browse" "$size Follow fires (held back)" ($after -ne $before -and $w -ne "[]") "'$before' to '$after', held back: $w"
+        Click "document.querySelector('.profile .save-btn').click()"
+      } else { Check "browse" "$size Follow ready" $false "the button stayed disabled (is-following never answered)" }
+      T4Corner $size "profile (someone)"
+      T4Shots "profile-other-$size"
+    } else { Note "no profiles for 'rock': someone else's profile was not reached" }
+    # Nothing found: the empty state in a floating card.
+    T4Search "zzqxv qjzzkx vvq"
+    $ok = T4Wait "!!document.querySelector('.main .empty-state')" 20
+    Check "browse" "$size search with nothing found" $ok
+    T4Page $size "search empty" ".search-view" @{ dim = "zzqxv" }
+    T4Shots "search-empty-$size"
+  }
+
+  # The card's corner button opens the menu; Escape closes it.
+  function T4Corner([string]$size, [string]$page) {
+    $c = Eval "JSON.stringify((() => { const b = document.querySelector('.main .kit-card > .kit-corner-btn'); if (!b) return null; const r = b.getBoundingClientRect(), p = b.parentElement.getBoundingClientRect(); return { w: Math.round(r.width), h: Math.round(r.height), top: Math.round(r.top - p.top), right: Math.round(p.right - r.right), label: b.getAttribute('aria-label') }; })())" | ConvertFrom-Json
+    if (-not $c) { Check "browse" "$size $page corner button" $false "none"; return }
+    Click "document.querySelector('.main .kit-card > .kit-corner-btn').click()"
+    $menu = [bool](Eval "!!document.querySelector('.menu')")
+    Click $script:escKey
+    $closed = -not [bool](Eval "!!document.querySelector('.menu')")
+    Check "browse" "$size $page corner button opens the menu" ($c.w -eq 28 -and $c.h -eq 28 -and $c.top -eq 12 -and $c.right -eq 12 -and $menu -and $closed) "$($c.w)x$($c.h) at $($c.top)/$($c.right) from the corner, '$($c.label)', menu $menu, closed $closed"
+  }
+
+  function T4ExploreGenreCards([string]$size) {
+    RailClick "Explorar"
+    $ok = T4Wait "document.querySelectorAll('.explore .category').length > 0" 20
+    Check "browse" "$size Explore loads" $ok
+    T4Page $size "explore" ".explore" @{ dim = "g.neros e humores"; cards = 2 }
+    $e = Eval "JSON.stringify({ pills: document.querySelectorAll('.explore .mood-chips .kit-pill').length, sections: document.querySelectorAll('.explore .category-card.kit-card').length, colours: new Set([...document.querySelectorAll('.explore .category')].map((c) => c.style.background)).size, tiles: document.querySelectorAll('.explore .category').length })" | ConvertFrom-Json
+    Check "browse" "$size Explore pills and tile colours" ($e.pills -gt 0 -and $e.sections -ge 2 -and $e.colours -gt 1) "mood pills $($e.pills), section cards $($e.sections), tiles $($e.tiles) in $($e.colours) colours"
+    $all = Eval "(async () => { const c = document.querySelector('.explore .category-card'); const g = c.querySelector('.category-grid'); const b = c.querySelector('.show-all'); const h0 = g.getBoundingClientRect().height; b.click(); await new Promise((r) => setTimeout(r, 500)); const h1 = g.getBoundingClientRect().height; const open = !g.classList.contains('one-row'); b.click(); await new Promise((r) => setTimeout(r, 300)); return JSON.stringify({ h0: Math.round(h0), h1: Math.round(h1), open, back: g.classList.contains('one-row') }); })()" | ConvertFrom-Json
+    Check "browse" "$size Explore Show all and less" ($all.open -and $all.back -and $all.h1 -gt $all.h0) "one row $($all.h0)px, all $($all.h1)px, back to one row $($all.back)"
+    T4Shots "explore-$size"
+    # A mood pill opens its page: the band in the tile's colour, the title white in both themes.
+    Click "document.querySelector('.explore .mood-chips .kit-pill').click()"
+    $ok = T4Wait "!!document.querySelector('.browse .genre-band') && document.querySelectorAll('.browse .shelf').length > 0" 20
+    Check "browse" "$size mood pill opens its page" $ok
+    T4Page $size "genre" ".browse" @{ dim = "G.neros|Humor e momento|Descobrir" }
+    SetTheme "light"
+    $white = Eval "JSON.stringify({ t: getComputedStyle(document.querySelector('.genre-band .kit-title')).color, d: getComputedStyle(document.querySelector('.genre-band .kit-dim')).color, tint: getComputedStyle(document.querySelector('.genre-band')).getPropertyValue('--tint').trim() })" | ConvertFrom-Json
+    SetTheme "dark"
+    Check "browse" "$size genre title white on its colour (light theme)" ($white.t -eq "rgb(255, 255, 255)" -and $white.d -match "^rgba\(255, 255, 255" -and $white.tint -and $white.tint -ne "#3a3a3a") "title $($white.t), dim $($white.d), tint $($white.tint)"
+    T4Shots "genre-$size"
+    $genre = Eval "document.querySelector('.genre-band .kit-title').firstChild.textContent.trim()"
+    $has = [bool](Eval "(() => { const b = document.querySelector('.browse .show-all'); if (b) b.click(); return !!b; })()")
+    if ($has) {
+      $ok = T4Wait "document.querySelectorAll('.cards-page .card-grid .card').length > 0" 20
+      Check "browse" "$size genre Show all opens" $ok
+      T4Page $size "show all (genre)" ".cards-page" @{ dim = [regex]::Escape($genre) }
+      T4Shots "showall-genre-$size"
+    } else { Note "the genre page has no row with Show all" }
+    # Show all from Home: "Home" dimmed, in Portuguese.
+    RailClick $RAIL.home
+    $has = T4Wait "!!document.querySelector('.main .show-all')" 15
+    if ($has) {
+      Click "document.querySelector('.main .show-all').click()"
+      $ok = T4Wait "document.querySelectorAll('.cards-page .card-grid .card').length > 0" 20
+      Check "browse" "$size Home Show all opens" $ok
+      T4Page $size "show all (home)" ".cards-page" @{ dim = "^In.cio$" }
+      T4Shots "showall-home-$size"
+    } else { Note "Home has no row with Show all" }
+  }
+
+  function T4OwnProfile([string]$size) {
+    Eval "(async () => { document.querySelector('.avatar-btn').click(); await new Promise((r) => setTimeout(r, 300)); document.querySelector('.avatar-menu-head').click(); })()" | Out-Null
+    $ok = T4Wait "!!document.querySelector('.profile .profile-hero .kit-stat')" 20
+    Check "browse" "$size your profile opens" $ok
+    T4Page $size "profile (yours)" ".profile" @{ stats = 2; cards = 1 }
+    Check "browse" "$size your profile Copy link button" ([bool](Eval "!!document.querySelector('.profile .profile-actions .pill-button')")) "(not clicked: it writes the clipboard)"
+    T4Corner $size "profile (yours)"
+    T4Shots "profile-me-$size"
+  }
+
+  function BrowseRun {
+    "--- browse"
+    $block = $BLOCK_DRAG + $WINDOW_CMDS + @("spotify_play_context", "spotify_play_tracks", "spotify_pause", "spotify_resume", "spotify_add_to_queue")
+    $keys = @("libraryPageView", "librarySort", "libraryGroup")
+    $kept = Eval "JSON.stringify({ libraryPageView: localStorage.libraryPageView ?? null, librarySort: localStorage.librarySort ?? null, libraryGroup: localStorage.libraryGroup ?? null })" | ConvertFrom-Json
+    "  profile storage before: view=$($kept.libraryPageView) sort=$($kept.librarySort) group=$($kept.libraryGroup)"
+    $start = @{ lang = "pt"; libraryPageView = "grid"; librarySort = "Recents"; libraryGroup = "none" }
+    try {
+      foreach ($sz in @(@{ name = "1280"; w = 1280; h = 800; storage = @{ sidebarCollapsed = "0"; panel = "queue" } }, @{ name = "960"; w = 960; h = 620; storage = @{ sidebarCollapsed = $null; panel = $null } })) {
+        SetSize $sz.w $sz.h
+        $st = @{} + $start; foreach ($k in $sz.storage.Keys) { $st[$k] = $sz.storage[$k] }
+        Reload @{ block = $block; fake = @{}; storage = $st } ".rail"
+        T4Guard
+        T4Library $sz.name
+        T4SearchPages $sz.name
+        T4ExploreGenreCards $sz.name
+        T4OwnProfile $sz.name
+      }
+      # 960 with Your Library opened by Ctrl B: the narrowest page column; overflow and overlap only.
+      Click $script:ctrlB
+      Check "browse" "960 Ctrl B opens Your Library" ([bool](Eval "!!document.querySelector('.sidebar')"))
+      Click "document.querySelector('.sidebar .sidebar-title').click()"
+      T4Wait "!!document.querySelector('.library-page .kit-stat')" 15 | Out-Null
+      T4Page "960 open" "library" ".library-page" @{ dim = "Sua Biblioteca"; stats = 1 }
+      Shot "browse-library-960open-dark"
+      T4Search "rock"; T4Wait "!!document.querySelector('.search .top-result, .search .tracklist')" 20 | Out-Null
+      T4Page "960 open" "search" ".search-view" @{ dim = "^rock$" }
+      Shot "browse-search-960open-dark"
+      RailClick "Explorar"; T4Wait "document.querySelectorAll('.explore .category').length > 0" 20 | Out-Null
+      T4Page "960 open" "explore" ".explore" @{ dim = "g.neros" }
+      Eval "(async () => { document.querySelector('.avatar-btn').click(); await new Promise((r) => setTimeout(r, 300)); document.querySelector('.avatar-menu-head').click(); })()" | Out-Null
+      T4Wait "!!document.querySelector('.profile .profile-hero .kit-stat')" 20 | Out-Null
+      T4Page "960 open" "profile" ".profile" @{ stats = 2 }
+      Shot "browse-profile-960open-dark"
+      Click $script:ctrlB
+    } finally {
+      # The profile's own values back, as they were before this run.
+      $restore = @()
+      foreach ($k in $keys) {
+        $v = $kept.$k
+        $restore += if ($null -eq $v) { "localStorage.removeItem('$k')" } else { "localStorage.setItem('$k', $(ConvertTo-Json -Compress $v))" }
+      }
+      Eval ($restore -join "; ") | Out-Null
+      $now = Eval "JSON.stringify({ libraryPageView: localStorage.libraryPageView ?? null, librarySort: localStorage.librarySort ?? null, libraryGroup: localStorage.libraryGroup ?? null })" | ConvertFrom-Json
+      Check "browse" "library storage restored" ($now.libraryPageView -eq $kept.libraryPageView -and $now.librarySort -eq $kept.librarySort -and $now.libraryGroup -eq $kept.libraryGroup) "view=$($now.libraryPageView) sort=$($now.librarySort) group=$($now.libraryGroup)"
+      $w = Eval "JSON.stringify(window.__t4Writes || [])"
+      "  writes held back by the guard: $w"
+    }
+  }
+
   # ---------------------------------------------------------------- run ----
 
   if ($CloseToTrayOff) {
@@ -1000,6 +1334,7 @@ JSON.stringify((() => {
     Launch; Connect
     foreach ($name in $Screens) { if ($name -and $SURFACES.Contains($name)) { RunSurface $name } }
     if ($Screens -contains "layout") { LayoutRun }
+    if ($Screens -contains "browse") { BrowseRun }
     if (-not $SkipExtras) { ShellExtras }
   }
 } finally {

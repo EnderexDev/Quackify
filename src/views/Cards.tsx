@@ -19,10 +19,12 @@ const LOADERS: Record<Source, (uri: string, offset: number) => Promise<CardPage>
   related: (uri, offset) => (offset ? Promise.resolve({ title: "", cards: [], total: 0, next: null }) : relatedArtists(uri)),
 };
 
-/** The heading: the row's title, and above it where the row came from (Home, the genre, the artist). */
+/** The heading: the row's title, and dimmed after it where the row came from (Home, the genre, the artist). */
 function heading(source: Source, page: CardPage, title?: string, from?: string) {
   if (source === "discography") return { title: t("Discography"), from: page.title || from || "" };
   if (source === "related") return { title: t("Fans also like"), from: page.title || from || "" };
+  // A Home row says "Home" in the language shown (the route carries the English word).
+  if (source === "home") return { title: title || page.title, from: t("Home") };
   return { title: title || page.title, from: from ?? "" };
 }
 
@@ -34,8 +36,11 @@ export function CardsView({ source, uri, title, from }: { source: Source; uri: s
   const head = heading(source, data, title, from);
   return (
     <div className="page cards-page">
-      {head.from && <p className="page-eyebrow">{head.from}</p>}
-      <h1 className="page-title">{head.title}</h1>
+      <header className="view-head">
+        <h1 className="kit-title view-title">
+          {head.title} {head.from && <span className="kit-dim">{head.from}</span>}
+        </h1>
+      </header>
       <Pages first={data} load={(offset) => load(uri, offset)} />
     </div>
   );

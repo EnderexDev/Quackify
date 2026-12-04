@@ -24,34 +24,27 @@ type Filter = Exclude<LibraryFilter, null>;
 const num = (n: number) => n.toLocaleString(locale());
 
 /** Each kind's slot in the counts, and its words (functions: read when drawn, in the language shown). */
-const KINDS: Record<
-  Filter,
-  { title: () => string; count: (n: number) => string; none: () => string; empty: () => string; slot: keyof LibraryCounts }
-> = {
+const KINDS: Record<Filter, { title: () => string; none: () => string; empty: () => string; slot: keyof LibraryCounts }> = {
   Playlists: {
     title: () => t("Playlists"),
-    count: (n) => (n === 1 ? t("1 playlist") : t("{n} playlists", { n: num(n) })),
     none: () => t("No playlists yet"),
     empty: () => t("Your playlists show up here."),
     slot: "playlists",
   },
   Albums: {
     title: () => t("Albums"),
-    count: (n) => (n === 1 ? t("1 album") : t("{n} albums", { n: num(n) })),
     none: () => t("No albums yet"),
     empty: () => t("Your albums show up here."),
     slot: "albums",
   },
   Artists: {
     title: () => t("Artists"),
-    count: (n) => (n === 1 ? t("1 artist") : t("{n} artists", { n: num(n) })),
     none: () => t("No artists yet"),
     empty: () => t("Your artists show up here."),
     slot: "artists",
   },
   "Podcasts & Shows": {
     title: () => t("Podcasts"),
-    count: (n) => (n === 1 ? t("1 podcast") : t("{n} podcasts", { n: num(n) })),
     none: () => t("No podcasts yet"),
     empty: () => t("Your podcasts show up here."),
     slot: "podcasts",
@@ -92,31 +85,39 @@ export function LibraryView({ filter, folder, title }: { filter: Filter; folder?
   if (pages.error && !pages.items.length) return <Failed error={pages.error} onRetry={pages.reload} retried={0} />;
 
   const c = counts.data;
-  const countLine = folder
+  // The counts as big thin numbers: how many in the kind (and its folders), or in the folder.
+  const stats: { label: string; value: number }[] = folder
     ? pages.loaded
-      ? pages.total === 1
-        ? t("1 item")
-        : t("{n} items", { n: num(pages.total) })
-      : ""
+      ? [{ label: t("In this folder"), value: pages.total }]
+      : []
     : c
       ? [
-          kind.count(c[kind.slot]),
-          filter === "Playlists" && c.folders ? (c.folders === 1 ? t("1 folder") : t("{n} folders", { n: num(c.folders) })) : "",
+          { label: t("In your library"), value: c[kind.slot] },
+          ...(filter === "Playlists" && c.folders ? [{ label: t("Folders"), value: c.folders }] : []),
         ]
-          .filter(Boolean)
-          .join(" · ")
-      : "";
+      : [];
   const heading = folder ? (title ?? t("Folder")) : kind.title();
   const searchLabel = t("Search in {name}", { name: heading });
   const groups = group === "none" ? [{ name: "", items: pages.items }] : groupItems(pages.items, filter);
 
   return (
     <div className="page library-page">
-      {folder && <p className="page-eyebrow">{t("Folder")}</p>}
-      <div className="library-page-head">
-        <h1 className="page-title">{heading}</h1>
-        {countLine && <span className="library-count">{countLine}</span>}
-      </div>
+      {/* The big title, and where it lives dimmed: Your Library, or "Folder" for a folder. */}
+      <header className="view-head">
+        <h1 className="kit-title view-title">
+          {heading} <span className="kit-dim">{folder ? t("Folder") : t("Your Library")}</span>
+        </h1>
+        {stats.length > 0 && (
+          <div className="view-stats">
+            {stats.map((s) => (
+              <div key={s.label} className="kit-stat">
+                <span className="kit-stat-label">{s.label}</span>
+                <span className="kit-stat-value">{num(s.value)}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </header>
       <div className="library-page-tools">
         <Segmented className="library-views" label={t("View as")} options={VIEWS.map((v) => ({ ...v, title: v.title() }))} value={view} onChange={setView} />
         <label className="list-sort-pill">
@@ -188,7 +189,7 @@ export function LibraryView({ filter, folder, title }: { filter: Filter; folder?
           </section>
         ))}
       {pages.error && pages.items.length > 0 && (
-        <div className="library-empty">
+        <div className="library-empty kit-card">
           <p className="muted">{t("Could not load the rest: {error}", { error: pages.error })}</p>
           <button className="pill-btn" onClick={pages.loadMore}>
             {t("Try again")}
@@ -248,7 +249,7 @@ function Items({ view, items, actions }: { view: View; items: CardData[]; action
     );
   }
   return (
-    <div className={`library-rows ${view}`}>
+    <div className={`library-rows kit-card ${view}`}>
       <div className="library-row library-row-head">
         <span>{t("Title")}</span>
         {view === "compact" && <span>{t("Type")}</span>}

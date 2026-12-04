@@ -1,28 +1,12 @@
-/* Your Library, whole page: title and count, tools, then a grid, a list or a compact list */
-
-.library-page-head {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  min-width: 0;
-}
-
-.library-page-head .page-title {
-  margin-bottom: 16px;
-}
-
-.library-count {
-  flex: none;
-  color: var(--muted);
-  font-size: 13px;
-}
+/* Your Library, whole page: the big title with its count as a big thin number, the tools as
+   pills, then a grid of floating cards, or a list or compact list in one floating card. */
 
 .library-page-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 18px;
+  margin-bottom: 16px;
 }
 
 .library-views {
@@ -38,22 +22,34 @@
   display: grid;
   place-items: center;
   width: 36px;
-  height: 28px;
+  height: 24px;
   padding: 0;
 }
 
-/* The pills fit the choice shown, not the longest one, as in the Figma. */
+/* Sort, group and search: the kit's pill measures (30px, a hairline). */
+.library-page-tools .list-sort-pill,
+.library-page-tools .list-search {
+  box-sizing: border-box;
+  height: 30px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+}
+
+/* The pills fit the choice shown, not the longest one. */
 .library-page-tools .list-sort {
   field-sizing: content;
+  padding: 4px 8px;
+  font-size: 12.5px;
 }
 
 .library-page-tools .list-search {
   flex: 0 1 240px;
-  min-width: 160px;
+  min-width: 150px;
 }
 
 .library-page-tools .list-search input {
   width: 100%;
+  font-size: 12.5px;
 }
 
 /* New playlist: the white button at the end of the row, as in the Figma. */
@@ -70,16 +66,17 @@
 }
 
 .library-group + .library-group {
-  margin-top: 26px;
+  margin-top: 22px;
 }
 
 .library-group-name {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  margin: 0 0 12px;
+  margin: 0 0 10px;
   font-size: 18px;
-  font-weight: 700;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .library-group-name .muted {
@@ -95,15 +92,21 @@
 .library-cell.drop-target .card {
   outline: 2px dashed var(--text);
   outline-offset: -2px;
-  border-radius: var(--r-md);
 }
 
-/* List and compact: rows with the measures of the Figma "Faixa" (48px, 2px apart, corners of 10). */
+/* The grid sits on the page's edges (the cards are floating cards now, no inset), with the kit's gap. */
+.library-page .card-grid {
+  margin: 0;
+  gap: var(--kit-gap);
+}
+
+/* List and compact: one floating card of rows (48px, 2px apart, corners of 12), like a track list. */
 .library-rows {
   --cols: minmax(0, 1fr) 130px 130px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  padding: 8px;
 }
 
 .library-rows.compact {
@@ -118,7 +121,7 @@
   height: 48px;
   padding: 0 14px 0 8px;
   border: 1px solid transparent;
-  border-radius: 10px;
+  border-radius: 12px;
   color: var(--muted);
   font-size: 13px;
   cursor: pointer;
@@ -139,7 +142,7 @@
 
 .library-row-head {
   height: 32px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   padding-left: 14px;
   border-radius: 0;
   border-bottom-color: var(--line);
@@ -207,22 +210,28 @@
   font-size: 12px;
 }
 
+/* The rest failed to load: a floating card under what came. */
 .library-empty {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
-  padding: 24px 0;
+  margin-top: 16px;
 }
 
-/* A small window drops the dates (and the maker in compact), like the track lists. */
-@media (max-width: 1099px) {
-  .library-rows {
-    --cols: minmax(0, 1fr) 120px;
+/* A narrow list (a small window, or Your Library and the queue open beside the page) drops the
+   dates (and the maker in compact), like the track lists. */
+.library-rows {
+  container: library-rows / inline-size;
+}
+
+@container library-rows (max-width: 640px) {
+  .library-rows .library-row {
+    grid-template-columns: minmax(0, 1fr) 110px;
   }
 
-  .library-rows.compact {
-    --cols: minmax(0, 1fr) 80px 110px;
+  .library-rows.compact .library-row {
+    grid-template-columns: minmax(0, 1fr) 80px 100px;
   }
 
   .library-rows .library-row > :last-child,
