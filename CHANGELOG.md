@@ -7,6 +7,9 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Fixed
+- **cinema mode:** a long sung line no longer gets cut off on the right edge when it grows.
+
 ## [1.0.11] - 2026-12-03
 
 ### Added

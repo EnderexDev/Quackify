@@ -275,7 +275,10 @@
   transition: transform 550ms var(--ease-out);
 }
 
+/* Every line wraps at the width the sung one has once grown (scale 1.18 below), so the sung line
+   fits the column whatever its length and keeps the same breaks when it turns active. */
 .cinema-line {
+  max-width: calc(100% / 1.18);
   font-size: var(--ly);
   font-weight: 750;
   line-height: 1.2;
