@@ -3,8 +3,11 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { logProblem, openLogFolder, reportProblem } from "../state/problems";
 import { notify, toast } from "../state/toast";
-import { isSetup } from "../state/windows";
+import { isMini, isSetup, isTray } from "../state/windows";
 import { t } from "../i18n";
+import { WindowStrip } from "./WindowControls";
+
+const isMain = !isSetup && !isTray && !isMini;
 
 type State = { error: string | null };
 
@@ -25,6 +28,8 @@ export class Crash extends Component<{ children: ReactNode }, State> {
     if (error === null) return this.props.children;
     return (
       <div className="crash state" role="alert">
+        {/* The main window has no frame: without these, a crash would leave no way to close it. */}
+        {isMain && <WindowStrip />}
         <span className="state-icon danger" aria-hidden>
           !
         </span>

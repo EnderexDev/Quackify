@@ -2,6 +2,7 @@
 
 @import "./tokens.css";
 @import "./base.css";
+@import "./kit.css";
 /* Early, so a component's own animation wins over the page coming in. */
 @import "./components/motion.css";
 @import "./components/cover.css";

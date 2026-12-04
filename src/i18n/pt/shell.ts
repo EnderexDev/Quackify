@@ -3,6 +3,8 @@ export default {
   "Home": "Início",
   "Explore": "Explorar",
   "Back": "Voltar",
+  "Minimize": "Minimizar",
+  "Maximize": "Maximizar",
   "Forward": "Avançar",
   "Pages": "Páginas",
   "Search": "Buscar",

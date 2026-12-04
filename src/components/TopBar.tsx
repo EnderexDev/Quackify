@@ -4,6 +4,7 @@ import { useNav } from "../state/nav";
 import { toggleCinema, toggleMini } from "../state/windows";
 import { AppLogo, BackIcon, ExpandIcon, ForwardIcon, KeyboardIcon, MiniPlayerIcon, SearchIcon, SettingsIcon } from "./icons";
 import { Segmented } from "./Segmented";
+import { WindowControls } from "./WindowControls";
 
 // Labels read at render, so they follow the language.
 const tabs = () => [
@@ -30,8 +31,12 @@ export function TopBar({
   const [menu, setMenu] = useState(false);
 
   return (
-    <header className="topbar">
-      <div className="brand">
+    // The window's title bar too: its empty parts drag the window (a double click maximises), and
+    // the window buttons close the row. A bare data-tauri-drag-region drags only from the element
+    // itself, so the avatar menu (inside .topbar-end) never starts a drag; "deep" drags from
+    // anything inside that is not a button (the logo and the name).
+    <header className="topbar" data-tauri-drag-region>
+      <div className="brand" data-tauri-drag-region="deep">
         <AppLogo size={30} />
         <span className="brand-name">Quackify</span>
       </div>
@@ -53,7 +58,7 @@ export function TopBar({
       <button className="round-btn topbar-search" onClick={onSearch} aria-label={t("Search")} title={t("Search (Ctrl K)")}>
         <SearchIcon size={18} />
       </button>
-      <div className="topbar-end">
+      <div className="topbar-end" data-tauri-drag-region>
         <button className="topbar-hint" onClick={onSearch} tabIndex={-1}>
           Ctrl K
         </button>
@@ -72,6 +77,8 @@ export function TopBar({
           />
         )}
       </div>
+      {/* Outside .topbar-end, so the avatar menu still lines up under the avatar. */}
+      <WindowControls />
     </header>
   );
 }

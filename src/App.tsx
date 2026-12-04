@@ -35,6 +35,7 @@ import { SongView } from "./views/Song";
 import { SettingsView } from "./views/Settings";
 import { ProfileView } from "./views/Profile";
 import { EpisodeView, ShowView } from "./views/Show";
+import { WindowControls, WindowStrip } from "./components/WindowControls";
 import "./styles/index.css";
 
 type Profile = { display_name: string | null; image: string | null };
@@ -132,6 +133,7 @@ function App() {
   if (status === null) {
     return (
       <div className="splash" role="status">
+        <WindowStrip />
         <div className="splash-ring">
           <AppLogo size={56} />
         </div>
@@ -417,7 +419,8 @@ function WebPlayer({ onLeave }: { onLeave: () => void }) {
   }, []);
 
   return (
-    <div className="web-player-bar">
+    // The window's title bar here: anything in it but the buttons drags the window.
+    <div className="web-player-bar" data-tauri-drag-region="deep">
       <AppLogo size={26} />
       <strong>Quackify</strong>
       <span className="web-player-pill">{t("Spotify Free · Spotify's web player")}</span>
@@ -425,6 +428,7 @@ function WebPlayer({ onLeave }: { onLeave: () => void }) {
       <button className="pill-button" onClick={onLeave}>
         {t("Log in with Premium")}
       </button>
+      <WindowControls />
     </div>
   );
 }
@@ -458,6 +462,7 @@ function Login({ onLoggedIn, onWebPlayer }: { onLoggedIn: (s: Status) => void; o
 
   return (
     <div className="login">
+      <WindowStrip />
       <AppLogo size={88} className="login-logo" />
       <h1>Quackify</h1>
       <p className="muted">{t("Your music, in a quack.")}</p>
