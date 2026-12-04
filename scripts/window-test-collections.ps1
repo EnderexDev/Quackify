@@ -110,7 +110,8 @@ $script:t3lib = @'
   w.input = (sel, v) => { const i = document.querySelector(sel); if (!i) return false; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(i, v); i.dispatchEvent(new Event("input", { bubbles: true })); return true; };
   w.select = (sel, v) => { const s = document.querySelector(sel); if (!s) return false; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(s, v); s.dispatchEvent(new Event("change", { bubbles: true })); return true; };
   w.rows = () => [...document.querySelectorAll(".main .track-row:not(.track-head)")];
-  w.names = () => w.rows().map((e) => (e.querySelector(".track-name") || {}).innerText);
+  // textContent: a row not drawn yet (off screen) has an empty innerText.
+  w.names = () => w.rows().map((e) => ((e.querySelector(".track-name") || {}).textContent || "").trim());
   w.pill = (label) => { const p = [...document.querySelectorAll(".main .page-pills .kit-pill")].find((b) => (b.innerText.trim() || b.getAttribute("aria-label")) === label); if (p) p.click(); return !!p; };
   w.top = () => { document.querySelector(".main").scrollTop = 0; };
   return "installed";
@@ -136,7 +137,7 @@ function CollectionsRun {
   }
   function MarkOld { Eval "document.querySelectorAll('.main .page-head, .main .artist-hero, .main .song-info, .main .card, .main .library-row').forEach((e) => e.setAttribute('data-t3-old', '1'))" | Out-Null }
   function WaitHead([int]$s = 25) { $ok = WaitFor "!!document.querySelector('.main :is(.page-head, .artist-hero):not([data-t3-old])')" $s; Start-Sleep -Milliseconds 700; $ok }
-  function Back { MarkOld; Act "document.querySelector('.nav-arrows button').click()" 400; WaitHead | Out-Null }
+  function Back { MarkOld; Act "document.querySelector('.nav-arrows button')?.click()" 400; WaitHead | Out-Null }
   function Crumb { (Eval "document.querySelector('.topbar-crumb').innerText") -replace "\s+", " " }
   function Shots([string]$name) {
     Act "w.top()" 300
@@ -144,32 +145,37 @@ function CollectionsRun {
     SetTheme "dark"
   }
   function Has($list, [string]$item) { @($list) -contains $item }
+  # A check printed to the log from inside a function whose output is its value.
+  function CheckH { Check @args | Out-Host }
 
   # The checks every page shares. $o: dim (the title has a dim part), stats (fewest numbers), corner.
   function PageChecks([string]$tag, $o) {
     $g = JJ "return { head: w.head(), lay: w.layout(), pills: w.pills(), col: w.colors(), cards: w.cards() }"
     $h = $g.head
-    if (-not $h) { Check "collections" "$tag header" $false "no header"; return $g }
+    if (-not $h) { CheckH "collections" "$tag header" $false "no header"; return $g }
     $sizeOk = @("34px", "28px", "24px", "30px") -contains $h.size
-    Check "collections" "$tag header card" ($h.card -and $h.title -and $sizeOk -and $h.weight -eq "600") "card=$($h.card) kind '$($h.kind)' title '$($h.title)' $($h.size)/$($h.weight)"
+    CheckH "collections" "$tag header card" ($h.card -and $h.title -and $sizeOk -and $h.weight -eq "600") "card=$($h.card) kind '$($h.kind)' title '$($h.title)' $($h.size)/$($h.weight)"
     if ($null -ne $o.dim) {
       $dimOk = if ($o.dim) { [bool]$h.dim -and $h.dimColor -ne $h.titleColor } else { -not $h.dim }
-      Check "collections" "$tag title dim part" $dimOk "dim '$($h.dim)' colour $($h.dimColor) vs title $($h.titleColor)"
+      CheckH "collections" "$tag title dim part" $dimOk "dim '$($h.dim)' colour $($h.dimColor) vs title $($h.titleColor)"
     }
     $thin = @($h.stats | ? { $_[2] -eq "300" -and [int]($_[3] -replace "px", "") -ge 30 }).Count
-    Check "collections" "$tag big thin numbers" (@($h.stats).Count -ge $o.stats -and $thin -eq @($h.stats).Count) (($h.stats | % { "$($_[0]): $($_[1]) ($($_[2]) $($_[3]))" }) -join "; ")
+    CheckH "collections" "$tag big thin numbers" (@($h.stats).Count -ge $o.stats -and $thin -eq @($h.stats).Count) (($h.stats | % { "$($_[0]): $($_[1]) ($($_[2]) $($_[3]))" }) -join "; ")
     if ($null -ne $o.corner) {
       $c = @($h.corner)
-      Check "collections" "$tag corner button" ($(if ($o.corner) { $c.Count -eq 1 -and $c[0][1] -eq 28 -and $c[0][0] } else { $c.Count -eq 0 })) (($c | % { "'$($_[0])' $($_[1])x$($_[2])" }) -join ", ")
+      CheckH "collections" "$tag corner button" ($(if ($o.corner) { $c.Count -eq 1 -and $c[0][1] -eq 28 -and $c[0][0] } else { $c.Count -eq 0 })) (($c | % { "'$($_[0])' $($_[1])x$($_[2])" }) -join ", ")
     }
-    if ($h.play) { Check "collections" "$tag main play is the accent" ($h.play -eq $g.col.accent) "play $($h.play), accent $($g.col.accent)" }
+    if ($h.play) { CheckH "collections" "$tag main play is the accent" ($h.play -eq $g.col.accent) "play $($h.play), accent $($g.col.accent)" }
     $l = $g.lay
-    Check "collections" "$tag no overflow" ($l.overflow -le 0 -and $l.doc -le 0 -and @($l.out).Count -eq 0) "column $($l.w)px, main $($l.overflow), page $($l.doc), outside: $(@($l.out) -join ', ')"
-    Check "collections" "$tag no overlap" (@($l.over).Count -eq 0 -and @($l.pairs).Count -eq 0) "under a corner button: $(@($l.over) -join ', '); blocks over each other: $(@($l.pairs) -join ', ')"
-    $badCards = @($g.cards | ? { -not $_[2] -or ($_[1] -ne "18px" -and $_[1] -ne "20px") -or ($_[3] -and $_[0] -notmatch "release|tracklist") })
-    Check "collections" "$tag floating blocks" (@($g.cards).Count -ge 1 -and $badCards.Count -eq 0) "$(@($g.cards).Count) blocks; off: $(($badCards | % { "$($_[0]) r=$($_[1]) shadow=$($_[2]) nested=$($_[3])" }) -join '; ')"
+    CheckH "collections" "$tag no overflow" ($l.overflow -le 0 -and $l.doc -le 0 -and @($l.out).Count -eq 0) "column $($l.w)px, main $($l.overflow), page $($l.doc), outside: $(@($l.out) -join ', ')"
+    CheckH "collections" "$tag no overlap" (@($l.over).Count -eq 0 -and @($l.pairs).Count -eq 0) "under a corner button: $(@($l.over) -join ', '); blocks over each other: $(@($l.pairs) -join ', ')"
+    # A release's songs list sits inside the release's card without a card look of its own (artist.css).
+    $badCards = @($g.cards | ? { -not ($_[3] -and $_[0] -match "tracklist") } | ? { -not $_[2] -or ($_[1] -ne "18px" -and $_[1] -ne "20px") -or $_[3] })
+    $innerLists = @($g.cards | ? { $_[3] -and $_[0] -match "tracklist" -and $_[2] })
+    if ($innerLists.Count) { $badCards += $innerLists }
+    CheckH "collections" "$tag floating blocks" (@($g.cards).Count -ge 1 -and $badCards.Count -eq 0) "$(@($g.cards).Count) blocks; off: $(($badCards | % { "$($_[0]) r=$($_[1]) shadow=$($_[2]) nested=$($_[3])" }) -join '; ')"
     foreach ($p in @($g.pills)) {
-      Check "collections" "$tag pills '$($p.label)'" ($p.role -eq "tablist" -and $p.on -eq 1 -and $p.sel -eq 1 -and $p.bg -eq $g.col.text -and $p.bg -ne $g.col.accent -and $p.h -eq 30) "$($p.n) pills, picked $($p.on) bg $($p.bg) (text $($g.col.text), accent $($g.col.accent)) h $($p.h)"
+      CheckH "collections" "$tag pills '$($p.label)'" ($p.role -eq "tablist" -and $p.on -eq 1 -and $p.sel -eq 1 -and $p.bg -eq $g.col.text -and $p.bg -ne $g.col.accent -and $p.h -eq 30) "$($p.n) pills, picked $($p.on) bg $($p.bg) (text $($g.col.text), accent $($g.col.accent)) h $($p.h)"
     }
     $g
   }
@@ -193,11 +199,11 @@ function CollectionsRun {
       if (-not (WaitFor "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head)):not([data-t3-old])').length > $i" 15)) { break }
       Start-Sleep -Milliseconds 500
       MarkOld
-      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$i].click()" | Out-Null
+      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$i]?.click()" | Out-Null
       if (-not (WaitHead)) { continue }
       $p = JJ "const h = w.head(); return { kind: h.kind, title: h.title, n: h.stats.length ? Number(h.stats[0][1].replace(/\D/g, '')) : 0, own: !!document.querySelector('.main .head-title .editable'), crumb: document.querySelector('.topbar-crumb').innerText }"
       $tried += "$($p.title) [$($p.kind), $($p.n)$(if ($p.own) { ', own' })]"
-      if ($p.kind -notmatch "Playlist") { continue }
+      if ($p.kind -notmatch "Playlist" -or $p.title -eq "M$([char]0xFA)sicas Curtidas") { continue }
       if (-not $long -and $p.n -ge 100) { $long = @{ i = $i; title = $p.title; n = $p.n; own = $p.own } }
       if (-not $own -and $p.own) { $own = @{ i = $i; title = $p.title; n = $p.n } }
     }
@@ -208,7 +214,7 @@ function CollectionsRun {
       Eval "(() => { const k = [...document.querySelectorAll('.sidebar .side-cat, .rail .side-kind')].find((e) => /Playlists/.test(e.textContent + (e.getAttribute('aria-label') || ''))); if (k) k.click(); })()" | Out-Null
       WaitFor "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head)):not([data-t3-old])').length > $($long.i)" 15 | Out-Null
       Start-Sleep -Milliseconds 500; MarkOld
-      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$($long.i)].click()" | Out-Null
+      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$($long.i)]?.click()" | Out-Null
       WaitHead | Out-Null
       WaitFor "window.__t3.rows().length > 5" 15 | Out-Null
       $g = PageChecks "$size playlist" @{ dim = $true; stats = 1; corner = $true }
@@ -216,22 +222,22 @@ function CollectionsRun {
       Check "collections" "$size playlist list tools" ($tools.sort -and $tools.search -and $tools.list -eq 1) "sort $($tools.sort), search $($tools.search), lists $($tools.list)"
       Shots "playlist"
       if ($size -eq "1280") {
-        $f = Fires "document.querySelector('.main .page-head .play-button').click()"
+        $f = Fires "document.querySelector('.main .page-head .play-button')?.click()"
         Check "collections" "playlist play fires" (Has $f.calls "spotify_play_context") ($f.calls -join ", ")
-        $f = Fires "document.querySelector('.main .page-head .icon-btn.big').click()"
+        $f = Fires "document.querySelector('.main .page-head .icon-btn.big')?.click()"
         Check "collections" "playlist shuffle fires" (Has $f.calls "spotify_set_shuffle") ($f.calls -join ", ")
-        Act "document.querySelector('.main .page-head .icon-btn.big').click()" 600
-        $f = Fires "document.querySelector('.main .page-head .head-more').click()" 600
+        Act "document.querySelector('.main .page-head .icon-btn.big')?.click()" 600
+        $f = Fires "document.querySelector('.main .page-head .head-more')?.click()" 600
         Check "collections" "playlist corner opens More options" $f.menu "menu=$($f.menu)"
         Act "w.closeMenu()" 400
         if (-not $long.own) {
-          $f = Fires "document.querySelector('.main .page-head .save-heart').click()"
+          $f = Fires "document.querySelector('.main .page-head .save-heart')?.click()"
           Check "collections" "playlist save fires" (@($f.ops | ? { $_ -match "addToLibrary|removeFromLibrary" }).Count -ge 1 -or (Has $f.calls "spotify_rootlist_change")) "calls $($f.calls -join ', '); ops $($f.ops -join ', ')"
-          Act "document.querySelector('.main .page-head .save-heart').click()" 800
+          Act "document.querySelector('.main .page-head .save-heart')?.click()" 800
         }
         # The owner, the title's dim part, opens the owner's page.
         $before = Crumb
-        MarkOld; Act "document.querySelector('.main .head-dim .head-link').click()" 300
+        MarkOld; Act "document.querySelector('.main .head-dim .head-link')?.click()" 300
         Start-Sleep -Milliseconds 1800
         $after = Crumb
         Check "collections" "playlist owner link opens the profile" ($after -ne $before) "crumb '$before' to '$after'"
@@ -240,10 +246,10 @@ function CollectionsRun {
         # Sort: by title loads every page and orders by name; the length shows once all are known.
         $first = JJ "return w.names().slice(0, 3)"
         Act "w.select('.main .list-sort', 'title')" 400
-        WaitFor "!document.querySelector('.main .collection > .more .spinner, .main > .collection > .more')" 60 | Out-Null
+        WaitFor "!document.querySelector('.main .collection > .more')" 90 | Out-Null
         Start-Sleep -Milliseconds 800
-        $sorted = JJ "const n = w.names(); return { first: n.slice(0, 3), ok: n.slice(0, 30).every((x, i, a) => !i || a[i - 1].localeCompare(x, undefined, { sensitivity: 'base' }) <= 0), stats: w.head().stats.map((s) => s[0] + ' ' + s[1]) }"
-        Check "collections" "playlist sort by title" ($sorted.ok) "before $($first -join ' | '), after $($sorted.first -join ' | ')"
+        $sorted = JJ "const n = w.names(); const k = n.slice(0, 30).findIndex((x, i, a) => i > 0 && a[i - 1].localeCompare(x, undefined, { sensitivity: 'base' }) > 0); return { pair: k > 0 ? n[k - 1] + ' > ' + n[k] : '', first: n.slice(0, 3), bad: n.slice(0, 30).findIndex((x, i, a) => i > 0 && a[i - 1].localeCompare(x, undefined, { sensitivity: 'base' }) > 0), stats: w.head().stats.map((s) => s[0] + ' ' + s[1]) }"
+        Check "collections" "playlist sort by title" ($sorted.bad -lt 0) "before $($first -join ' | '), after $($sorted.first -join ' | '), first out of order at row $($sorted.bad): $($sorted.pair)"
         Check "collections" "playlist duration once all loaded" (@($sorted.stats | ? { $_ -match "Dura" }).Count -eq 1) ($sorted.stats -join "; ")
         Shots "playlist-sorted"
         Act "w.select('.main .list-sort', 'custom')" 800
@@ -267,9 +273,9 @@ function CollectionsRun {
       Eval "(() => { const k = [...document.querySelectorAll('.sidebar .side-cat, .rail .side-kind')].find((e) => /Playlists/.test(e.textContent + (e.getAttribute('aria-label') || ''))); if (k) k.click(); })()" | Out-Null
       WaitFor "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head)):not([data-t3-old])').length > $($own.i)" 15 | Out-Null
       Start-Sleep -Milliseconds 500; MarkOld
-      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$($own.i)].click()" | Out-Null
+      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$($own.i)]?.click()" | Out-Null
       WaitHead | Out-Null
-      $f = Fires "document.querySelector('.main .head-title .editable').click()" 700
+      $f = Fires "document.querySelector('.main .head-title .editable')?.click()" 700
       Check "collections" "own playlist: title opens Edit details" $f.dialog "playlist '$($own.title)', dialog=$($f.dialog)"
       Act "const c = document.querySelector('.dialog-actions .secondary') || document.querySelector('.dialog button'); if (c) c.click(); w.esc()" 600
       Check "collections" "own playlist: dialog closes" (-not [bool](Eval "!!document.querySelector('.dialog')"))
@@ -286,7 +292,7 @@ function CollectionsRun {
 
     # ---- Liked Songs, from the rail ----
     MarkOld
-    Eval "document.querySelector('.rail .kit-rail-item[aria-label=`"M$([char]0xFA)sicas Curtidas`"]').click()" | Out-Null
+    Eval "document.querySelector('.rail .kit-rail-item[aria-label=`"M$([char]0xFA)sicas Curtidas`"]')?.click()" | Out-Null
     $okLiked = WaitHead
     WaitFor "window.__t3.rows().length > 3" 15 | Out-Null
     Check "collections" "$size reach Liked Songs" $okLiked (Crumb)
@@ -295,7 +301,7 @@ function CollectionsRun {
 
     # ---- An album, from the first song's album link ----
     MarkOld
-    Eval "document.querySelector('.main .track-row:not(.track-head) .track-album a').click()" | Out-Null
+    Eval "document.querySelector('.main .track-row:not(.track-head) .track-album a')?.click()" | Out-Null
     $okAlbum = WaitHead
     Check "collections" "$size reach an album" $okAlbum (Crumb)
     if ($okAlbum) {
@@ -305,12 +311,12 @@ function CollectionsRun {
       Check "collections" "$size album has no list tools" (-not $bar) "page-bar=$bar"
       Shots "album"
       if ($size -eq "1280") {
-        $f = Fires "document.querySelector('.main .page-head .save-heart').click()"
+        $f = Fires "document.querySelector('.main .page-head .save-heart')?.click()"
         Check "collections" "album save fires" (@($f.ops | ? { $_ -match "addToLibrary|removeFromLibrary" }).Count -ge 1) "ops $($f.ops -join ', ')"
-        Act "document.querySelector('.main .page-head .save-heart').click()" 800
-        $f = Fires "document.querySelector('.main .page-head .play-button').click()"
+        Act "document.querySelector('.main .page-head .save-heart')?.click()" 800
+        $f = Fires "document.querySelector('.main .page-head .play-button')?.click()"
         Check "collections" "album play fires" (Has $f.calls "spotify_play_context") ($f.calls -join ", ")
-        $f = Fires "document.querySelector('.main .page-head .head-more').click()" 600
+        $f = Fires "document.querySelector('.main .page-head .head-more')?.click()" 600
         Check "collections" "album corner opens More options" $f.menu "menu=$($f.menu)"
         Act "w.closeMenu()" 400
       }
@@ -318,7 +324,7 @@ function CollectionsRun {
 
     # ---- The album's artist, from the title's dim part ----
     MarkOld
-    Eval "(document.querySelector('.main .head-dim .head-link') || document.querySelector('.main .track-artists a')).click()" | Out-Null
+    Eval "(document.querySelector('.main .head-dim .head-link') || document.querySelector('.main .track-artists a'))?.click()" | Out-Null
     $okArtist = WaitHead
     Check "collections" "$size reach an artist" $okArtist (Crumb)
     if ($okArtist) {
@@ -328,15 +334,15 @@ function CollectionsRun {
       if ($side) { Check "collections" "$size artist side cards" (($side.beside -or $side.under) -and $side.cards -ge 1) "beside=$($side.beside) under=$($side.under), cards $($side.cards)" }
       Shots "artist"
       if ($size -eq "1280") {
-        $f = Fires "document.querySelector('.main .artist-bar .play-button').click()"
+        $f = Fires "document.querySelector('.main .artist-bar .play-button')?.click()"
         Check "collections" "artist play fires" ((Has $f.calls "spotify_play_tracks") -or (Has $f.calls "spotify_play_context")) ($f.calls -join ", ")
-        $f = Fires "document.querySelector('.main .artist-bar .icon-btn.big').click()"
+        $f = Fires "document.querySelector('.main .artist-bar .icon-btn.big')?.click()"
         Check "collections" "artist shuffle fires" (Has $f.calls "spotify_set_shuffle") ($f.calls -join ", ")
-        Act "document.querySelector('.main .artist-bar .icon-btn.big').click()" 600
-        $f = Fires "document.querySelector('.main .artist-bar .save-btn').click()"
+        Act "document.querySelector('.main .artist-bar .icon-btn.big')?.click()" 600
+        $f = Fires "document.querySelector('.main .artist-bar .save-btn')?.click()"
         Check "collections" "artist follow fires" (@($f.ops | ? { $_ -match "addToLibrary|removeFromLibrary" }).Count -ge 1) "ops $($f.ops -join ', ')"
-        Act "document.querySelector('.main .artist-bar .save-btn').click()" 800
-        $f = Fires "document.querySelector('.main .artist-hero .artist-more').click()" 600
+        Act "document.querySelector('.main .artist-bar .save-btn')?.click()" 800
+        $f = Fires "document.querySelector('.main .artist-hero .artist-more')?.click()" 600
         Check "collections" "artist corner opens More options" $f.menu "menu=$($f.menu)"
         Act "w.closeMenu()" 400
       }
@@ -344,12 +350,12 @@ function CollectionsRun {
       Act "w.pill('Discografia')" 2500
       WaitFor "!!document.querySelector('.main .discography')" 15 | Out-Null
       $view0 = Eval "localStorage.discographyView ?? 'grid'"
-      Act "w.pill('List') || [...document.querySelectorAll('.main .view-toggle .kit-pill')][1].click()" 2000
-      $dl = JJ "const r = document.querySelectorAll('.main .disco-list .release.kit-card'); if (r[0]) r[0].querySelector('.release-head').click(); await new Promise((x) => setTimeout(x, 2500)); return { n: r.length, open: !!document.querySelector('.main .release.open'), songs: document.querySelectorAll('.main .release.open .track-row:not(.track-head)').length }"
+      Act "w.pill('List') || [...document.querySelectorAll('.main .view-toggle .kit-pill')][1]?.click()" 2000
+      $dl = JJ "const r = document.querySelectorAll('.main .disco-list .release.kit-card'); if (r[0]) r[0].querySelector('.release-head')?.click(); await new Promise((x) => setTimeout(x, 2500)); return { n: r.length, open: !!document.querySelector('.main .release.open'), songs: document.querySelectorAll('.main .release.open .track-row:not(.track-head)').length }"
       Check "collections" "$size artist discography as a list" ($dl.n -ge 1 -and $dl.open -and $dl.songs -ge 1) "releases $($dl.n), first open $($dl.open) with $($dl.songs) songs"
       PageChecks "$size artist discography" @{ dim = $null; stats = 1; corner = $true } | Out-Null
       Shots "artist-discography"
-      Act "[...document.querySelectorAll('.main .view-toggle .kit-pill')][$(if ($view0 -eq 'list') { 1 } else { 0 })].click()" 800
+      Act "[...document.querySelectorAll('.main .view-toggle .kit-pill')][$(if ($view0 -eq 'list') { 1 } else { 0 })]?.click()" 800
       Act "w.pill('Sobre')" 1500
       $ab = JJ "const a = document.querySelector('.main .artist-about'); return a ? { stats: a.querySelectorAll('.kit-stat').length, cards: a.querySelectorAll('.kit-card').length } : null"
       Check "collections" "$size artist About" ($ab -and $ab.stats -ge 1 -and $ab.cards -ge 1) "$(if ($ab) { "numbers $($ab.stats), cards $($ab.cards)" } else { 'not shown' })"
@@ -373,7 +379,7 @@ function CollectionsRun {
         Start-Sleep -Milliseconds 500
       }
       MarkOld
-      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$i].click()" | Out-Null
+      Eval "document.querySelectorAll('.main :is(.card, .library-row:not(.library-row-head))')[$i]?.click()" | Out-Null
       if (-not (WaitHead)) { continue }
       WaitFor "document.querySelectorAll('.main .episode-row').length > 0" 15 | Out-Null
       Act "w.pill('Em andamento')" 1500
@@ -392,12 +398,12 @@ function CollectionsRun {
       if ($size -eq "1280") {
         $q = JJ "const all = document.querySelectorAll('.main .episode-row').length; const word = (document.querySelector('.main .episode-name').innerText || 'a').split(' ')[0].slice(0, 4); w.input('.main .page-bar .list-search input', word); await new Promise((r) => setTimeout(r, 600)); const some = document.querySelectorAll('.main .episode-row').length; w.input('.main .page-bar .list-search input', ''); await new Promise((r) => setTimeout(r, 400)); return { all, word, some }"
         Check "collections" "podcast search episodes" ($q.some -ge 1 -and $q.some -le $q.all) "'$($q.word)': $($q.all) to $($q.some)"
-        $f = Fires "document.querySelector('.main .page-head .save-btn').click()"
+        $f = Fires "document.querySelector('.main .page-head .save-btn')?.click()"
         Check "collections" "podcast follow fires" (@($f.ops | ? { $_ -match "addToLibrary|removeFromLibrary" }).Count -ge 1) "ops $($f.ops -join ', ')"
-        Act "document.querySelector('.main .page-head .save-btn').click()" 800
-        $f = Fires "document.querySelector('.main .page-head .play-button').click()"
+        Act "document.querySelector('.main .page-head .save-btn')?.click()" 800
+        $f = Fires "document.querySelector('.main .page-head .play-button')?.click()"
         Check "collections" "podcast play fires" (Has $f.calls "spotify_play_context") ($f.calls -join ", ")
-        $f = Fires "document.querySelector('.main .page-head .head-more').click()" 600
+        $f = Fires "document.querySelector('.main .page-head .head-more')?.click()" 600
         Check "collections" "podcast corner opens More options" $f.menu "menu=$($f.menu)"
         Act "w.closeMenu()" 400
       }
@@ -405,7 +411,7 @@ function CollectionsRun {
       # ---- An episode: the one heard halfway when there is one ----
       if ($half) { Act "w.pill('Em andamento')" 1000 }
       MarkOld
-      Eval "document.querySelector('.main .episode-row').click()" | Out-Null
+      Eval "document.querySelector('.main .episode-row')?.click()" | Out-Null
       $okEp = WaitHead
       Check "collections" "$size reach an episode" $okEp (Crumb)
       if ($okEp) {
@@ -414,13 +420,13 @@ function CollectionsRun {
         if ($half) { Check "collections" "$size episode shows how much was heard" ($heard.Count -eq 1 -and [bool](Eval "!!document.querySelector('.main .episode-hero-progress')")) (($e.head.stats | % { "$($_[0]) $($_[1])" }) -join "; ") }
         Shots "episode"
         if ($size -eq "1280") {
-          $f = Fires "document.querySelector('.main .page-head .play-button').click()"
+          $f = Fires "document.querySelector('.main .page-head .play-button')?.click()"
           Check "collections" "episode play fires" ((Has $f.calls "spotify_play_context") -or (Has $f.calls "spotify_play_tracks")) ($f.calls -join ", ")
-          $f = Fires "document.querySelector('.main .page-head .head-more').click()" 600
+          $f = Fires "document.querySelector('.main .page-head .head-more')?.click()" 600
           Check "collections" "episode corner opens More options" $f.menu "menu=$($f.menu)"
           Act "w.closeMenu()" 400
           $before = Crumb
-          MarkOld; Act "document.querySelector('.main .episode-show').click()" 300
+          MarkOld; Act "document.querySelector('.main .episode-show')?.click()" 300
           $back = WaitHead
           Check "collections" "episode podcast card opens the podcast" ($back -and (Crumb) -ne $before) "crumb '$before' to '$(Crumb)'"
         }
@@ -437,8 +443,9 @@ function CollectionsRun {
     foreach ($k in $songs.Keys) {
       if ($size -eq "960" -and ($k -eq "error" -or $k -eq "unsynced")) { continue }
       $s = $songs[$k]
-      $artists = if ($s.artist) { @($s.artist) } else { @(@{ uri = "spotify:artist:1dfeR4HaWDbWqFHLkxsg1d"; name = "Queen" }) }
-      $now = @{ uri = $s.uri; name = $s.name; artists = $artists; album = $(if ($s.album) { $s.album } else { @{ uri = ""; name = "Test album" } }); image = $null; duration_ms = $(if ($s.ms) { $s.ms } else { 200000 }) }
+      # Built with @() around the whole if: an if's output unrolls a one-item array, and the page needs a list.
+      $artists = @(if ($s.artist) { $s.artist } else { @{ uri = "spotify:artist:1dfeR4HaWDbWqFHLkxsg1d"; name = "Queen" } })
+      $now = @{ uri = $s.uri; name = $s.name; artists = [object[]]$artists; album = $(if ($s.album) { $s.album } else { @{ uri = ""; name = "Test album" } }); image = $null; duration_ms = $(if ($s.ms) { $s.ms } else { 200000 }) }
       $state = @{ connect = @{ local_device_id = "t3-local"; active_device_id = $null; devices = @(); playback = $null }; now_playing = $now }
       $storage = if ($size -eq "1280") { @{ lang = "pt"; sidebarCollapsed = "0"; panel = "queue" } } else { @{ lang = "pt"; sidebarCollapsed = $null; panel = $null } }
       Reload @{ block = $hold; fake = @{ spotify_player_state = $state }; storage = $storage } ".rail"
@@ -470,21 +477,21 @@ function CollectionsRun {
         Act "w.pill('$($size0.ToUpper())')" 600
         $backTo = [bool](Eval "!!document.querySelector('.main .song-lyrics.size-$size0')")
         Check "collections" "song lyrics size pills" ($big -and $small -and $backTo) "L $big, S $small, back to $size0 $backTo"
-        $f = Fires "[...document.querySelectorAll('.main .song-actions .pill-btn')][0].click()"
+        $f = Fires "[...document.querySelectorAll('.main .song-actions .pill-btn')][0]?.click()"
         Check "collections" "song like fires" (@($f.ops | ? { $_ -match "addToLibrary|removeFromLibrary" }).Count -ge 1) "ops $($f.ops -join ', ')"
-        Act "[...document.querySelectorAll('.main .song-actions .pill-btn')][0].click()" 800
-        $f = Fires "[...document.querySelectorAll('.main .song-actions .pill-btn')][1].click()" 1500
+        Act "[...document.querySelectorAll('.main .song-actions .pill-btn')][0]?.click()" 800
+        $f = Fires "[...document.querySelectorAll('.main .song-actions .pill-btn')][1]?.click()" 1500
         Check "collections" "song Add to playlist opens its menu" $f.menu "menu=$($f.menu)"
         Act "w.closeMenu()" 400
-        $f = Fires "document.querySelector('.main .song-more').click()" 600
+        $f = Fires "document.querySelector('.main .song-more')?.click()" 600
         Check "collections" "song corner opens More options" $f.menu "menu=$($f.menu)"
         Act "w.closeMenu()" 400
-        $f = Fires "document.querySelector('.main .song-credits').click()" 1500
+        $f = Fires "document.querySelector('.main .song-credits')?.click()" 1500
         Check "collections" "song Credits opens its dialog" $f.dialog "dialog=$($f.dialog)"
         Act "w.esc()" 500
         Act "const c = document.querySelector('.dialog button[aria-label]'); if (c) c.click()" 400
         $before = Crumb
-        Act "document.querySelector('.main .song-artists-dim a').click()" 1800
+        Act "document.querySelector('.main .song-artists-dim a')?.click()" 1800
         Check "collections" "song artist in the title opens the artist" ((Crumb) -ne $before) "crumb '$before' to '$(Crumb)'"
       }
     }
