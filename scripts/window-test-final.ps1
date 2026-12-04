@@ -158,6 +158,18 @@ function FinalRun {
     Start-Sleep -Milliseconds 1200
     $ok
   }
+  # From Liked Songs, an album with eight songs or more (a single has one): the rows' album links
+  # are tried in turn, back to Liked Songs by the back arrow after each short one.
+  function OpenAlbum {
+    for ($i = 0; $i -lt 12; $i++) {
+      if (-not (Go "document.querySelectorAll('.main .track-row:not(.track-head) .track-album a')[$i]?.click()" $NAV.album.ready)) { return $false }
+      WaitFor "document.querySelectorAll('.main .track-row:not(.track-head)').length > 7" 6 | Out-Null
+      if ([int](Eval "document.querySelectorAll('.main .track-row:not(.track-head)').length") -gt 7) { return $true }
+      Go "document.querySelectorAll('.nav-arrows button')[0].click()" $NAV.liked.ready | Out-Null
+      WaitFor "document.querySelectorAll('.main .track-row:not(.track-head)').length > $i" 10 | Out-Null
+    }
+    $false
+  }
   $kind = "(re) => { const k = [...document.querySelectorAll('.sidebar .side-cat, .rail .side-kind')].find((e) => re.test(e.textContent + (e.getAttribute('aria-label') || ''))); if (k) k.click(); return !!k; }"
   $NAV = [ordered]@{
     home     = @{ js = (RailJs $RAIL.home); ready = ".main .home-title" }
@@ -174,7 +186,7 @@ function FinalRun {
     settings = @{ js = (RailJs $RAIL.settings); ready = ".main .settings .kit-title" }
     song     = @{ js = "window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyR', key: 'R', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))"; ready = ".main .song-info .kit-title" }
     podcast  = @{ js = "(async () => { ($kind)(/Podcasts/); await new Promise((r) => setTimeout(r, 2500)); document.querySelector('.main :is(.card, .library-row:not(.library-row-head))')?.click(); })()"; ready = ".main .show .page-head .kit-title" }
-    episode  = @{ js = "document.querySelector('.main .episode-row .episode-name, .main .episode-row')?.click()"; ready = ".main .collection.show .page-head .kit-title, .main .episode .kit-title" }
+    episode  = @{ js = "document.querySelector('.main .episode-row')?.click()"; ready = ".main .episode-page .page-head .kit-title" }
   }
 
   $titleStyle = @{ dark = @(); light = @() }; $artStyle = @{ dark = @(); light = @() }; $pillH = @{}; $pillBtnH = @{}; $titleSizes = @{}
@@ -190,7 +202,7 @@ function FinalRun {
       $n = $NAV[$p]
       if ($p -eq "episode" -and $seen -notcontains "podcast") { continue }
       # A reload lands on Home: it is already open, so its title is not a new one.
-      $ok = if ($p -eq "home") { Go $n.js $n.ready -Open } else { Go $n.js $n.ready }
+      $ok = if ($p -eq "home") { Go $n.js $n.ready -Open } elseif ($p -eq "album") { OpenAlbum } else { Go $n.js $n.ready }
       if (-not $ok -and ($p -eq "podcast" -or $p -eq "episode")) { "  $size ${p}: not reachable from this account's library, left to the collections section"; continue }
       FCheck "final" "$size $p reached" $ok "crumb '$((FJ "document.querySelector('.topbar-crumb').innerText") -replace '\s+', ' ')'"
       if (-not $ok) { continue }
@@ -278,13 +290,8 @@ function FinalRun {
   # ---- A playing row on a playlist, an album and Liked Songs (FakePlayRow), never the first ----
   foreach ($p in "liked", "album", "playlist") {
     if ($p -eq "album") {
-      # A single has one song: Liked Songs' rows are tried in turn until an album has eight or more.
-      $ok = $false
-      for ($i = 0; $i -lt 12 -and -not $ok; $i++) {
-        Go $NAV.liked.js $NAV.liked.ready | Out-Null
-        $ok = Go "document.querySelectorAll('.main .track-row:not(.track-head) .track-album a')[$i]?.click()" $NAV.album.ready
-        if ($ok) { WaitFor "document.querySelectorAll('.main .track-row:not(.track-head)').length > 7" 8 | Out-Null; $ok = [int](Eval "document.querySelectorAll('.main .track-row:not(.track-head)').length") -gt 7 }
-      }
+      Go $NAV.liked.js $NAV.liked.ready | Out-Null
+      $ok = OpenAlbum
     } else { $ok = Go $NAV[$p].js $NAV[$p].ready }
     WaitFor "document.querySelectorAll('.main .track-row:not(.track-head)').length > 6" 15 | Out-Null
     $rows = [int](Eval "document.querySelectorAll('.main .track-row:not(.track-head)').length")

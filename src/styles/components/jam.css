@@ -4,8 +4,9 @@
   position: relative;
 }
 
+/* On: white like any active icon; the accent stays for what plays, the main play and the heart. */
 .icon-btn.jam-btn.on {
-  color: var(--accent);
+  color: var(--text);
 }
 
 /* Friends' faces in the icon's place, overlapping, ringed in the accent. */

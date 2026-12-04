@@ -123,8 +123,9 @@
   place-items: center;
 }
 
+/* A choice picked in a menu: white, as a selection is (the accent is for what plays). */
 .menu-check.on {
-  color: var(--accent);
+  color: var(--text);
 }
 
 .menu-label {
