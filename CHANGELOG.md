@@ -7,6 +7,8 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+## [1.0.12] - 2026-12-05
+
 ### Added
 - **home:** a highlight row at the top, with a wide "Continue listening" card and two number cards, "Listened today" and "This week" (seven bars, one per day). Both count what played in Quackify on this computer, inside a playlist, an album, an artist, a podcast or Liked Songs. The row can be hidden in "Customize home".
 
@@ -279,7 +281,8 @@ First tagged release: a Tauri 2 desktop client for Spotify (librespot playback, 
 - **release:** `npm run release` builds, signs and publishes a version (`scripts/release.mjs`). `npm run app:build` makes the official installer (NSIS only).
 - **tests:** `bench/` runs the app in a browser with Tauri mocked for React profiling. Rust tests cover the cluster parser, the meter, the waveform decoder, the Jam and Discord limits and the listening reports.
 
-[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.11...HEAD
+[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.12...HEAD
+[1.0.12]: https://github.com/EnderexDev/Quackify/compare/v1.0.11...v1.0.12
 [1.0.11]: https://github.com/EnderexDev/Quackify/compare/v1.0.10...v1.0.11
 [1.0.10]: https://github.com/EnderexDev/Quackify/compare/v1.0.9...v1.0.10
 [1.0.9]: https://github.com/EnderexDev/Quackify/compare/v1.0.8...v1.0.9
