@@ -16,6 +16,10 @@
 
   grid-area: player;
   position: relative;
+  /* Over the page's own layers (a card's Single tag at 2, its play button at 3), so the "Playing
+     on" pill, which rises into the page's column, is never under them (05/12/26). Still under the
+     narrow queue (5) and the dialogs (60). The page is not isolated instead: its dialogs live in it. */
+  z-index: 4;
   isolation: isolate;
   display: grid;
   grid-template-columns: minmax(180px, 1fr) minmax(320px, 2fr) minmax(180px, 1fr);
