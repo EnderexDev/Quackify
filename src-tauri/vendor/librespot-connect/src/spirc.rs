@@ -78,6 +78,8 @@ struct SpircTask {
 
     play_request_id: Option<u64>,
     play_status: SpircPlayStatus,
+    /// Quackify: when a remote play from the middle of a song was asked, until it plays.
+    catch_up_from: Option<i64>,
 
     connection_id_update: BoxedStreamResult<String>,
     connect_state_update: BoxedStreamResult<ClusterUpdate>,
@@ -232,6 +234,7 @@ impl Spirc {
 
             play_request_id: None,
             play_status: SpircPlayStatus::Stopped,
+            catch_up_from: None,
 
             connection_id_update,
             connect_state_update,
@@ -764,6 +767,14 @@ impl SpircTask {
                             nominal_start_time: new_nominal_start_time,
                             preloading_of_next_track_triggered: false,
                         };
+                        // Quackify: see catch_up_from.
+                        if let Some(at) = self.catch_up_from.take() {
+                            let late = catch_up(at, self.now_ms());
+                            info!("remote play from {position_ms}ms started {}ms after the command", self.now_ms() - at);
+                            if late > 0 {
+                                self.handle_seek(position_ms.saturating_add(late));
+                            }
+                        }
                     }
                     _ => return Ok(()),
                 }
@@ -1034,6 +1045,8 @@ impl SpircTask {
                     .and_then(|s| s.track_index)
                     .map(|i| i as usize);
 
+                let asked_at = self.now_ms();
+                let seek_to = play.options.seek_to.unwrap_or_default();
                 self.handle_load(
                     LoadRequest {
                         context,
@@ -1048,6 +1061,13 @@ impl SpircTask {
                     fallback_index,
                 )
                 .await?;
+
+                // Quackify: a remote play from the middle of a song (Discord's Listen Along sends
+                // the host's position) means "there, now". A slow load would leave it behind by
+                // the load's whole time, so the Playing event catches up (catch_up below).
+                if seek_to > 0 && matches!(self.play_status, SpircPlayStatus::LoadingPlay { .. }) {
+                    self.catch_up_from = Some(asked_at);
+                }
 
                 self.connect_state.set_origin(play.play_origin)
             }
@@ -1828,6 +1848,8 @@ impl SpircTask {
     }
 
     fn load_track(&mut self, start_playing: bool, position_ms: u32) -> Result<(), Error> {
+        // Quackify: a newer load is not the remote play catch_up_from was waiting on.
+        self.catch_up_from = None;
         if self.connect_state.current_track(MessageField::is_none) {
             debug!("current track is none, stopping playback");
             self.handle_stop();
@@ -1889,5 +1911,28 @@ impl SpircTask {
 impl Drop for SpircTask {
     fn drop(&mut self) {
         debug!("drop Spirc[{}]", self.spirc_id);
+    }
+}
+
+/// Quackify: how far a remote play from the middle of a song jumps ahead once it plays, asked at
+/// `asked_at` and playing at `now` (ms). A load this quick (about a second, the usual) is left as
+/// it is; a slow one (16 s on 05/12/26, Discord's Listen Along) gets back the whole time it took.
+const CATCH_UP_AFTER_MS: i64 = 3000;
+
+fn catch_up(asked_at: i64, now: i64) -> u32 {
+    let late = now - asked_at;
+    if late > CATCH_UP_AFTER_MS { u32::try_from(late).unwrap_or(u32::MAX) } else { 0 }
+}
+
+#[cfg(test)]
+mod quackify_tests {
+    use super::catch_up;
+
+    #[test]
+    fn a_slow_remote_play_catches_up_the_whole_load() {
+        assert_eq!(catch_up(1_000, 2_200), 0, "a usual one-second load stays");
+        assert_eq!(catch_up(1_000, 4_000), 0, "three seconds is still the limit");
+        assert_eq!(catch_up(1_000, 17_000), 16_000, "the 16 s load of 05/12/26");
+        assert_eq!(catch_up(5_000, 1_000), 0, "a clock that went back moves nothing");
     }
 }

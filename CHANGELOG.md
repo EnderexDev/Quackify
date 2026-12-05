@@ -7,6 +7,9 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Fixed
+- **discord:** with "Listen Along", a song that takes long to load no longer starts that many seconds behind your friend. Quackify skips ahead by the time the load took.
+
 ## [1.0.12] - 2026-12-05
 
 ### Added
