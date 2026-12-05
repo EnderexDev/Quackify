@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { others, startJam, stopJam, useJam, type JamMember } from "../state/jam";
 import { notify, toast } from "../state/toast";
+import { onPressAnywhere } from "./WindowControls";
 import { JamIcon } from "./icons";
 
 /** The most faces shown on the button. */
@@ -21,10 +22,10 @@ export function JamButton() {
     if (!open) return;
     const onDown = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", onDown);
+    const offDown = onPressAnywhere(onDown);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      offDown();
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);

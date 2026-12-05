@@ -3,7 +3,7 @@ import { t } from "../i18n";
 import { useNav, type Route } from "../state/nav";
 import { toggleCinema, toggleMini } from "../state/windows";
 import { AppLogo, BackIcon, ExpandIcon, ForwardIcon, KeyboardIcon, MiniPlayerIcon, SearchIcon, SettingsIcon } from "./icons";
-import { WindowControls } from "./WindowControls";
+import { WindowControls, onPressAnywhere } from "./WindowControls";
 
 /** The name of the page open, for the path in the title bar: what the route already says, with
  * no request of its own (a page's own title is on the page). */
@@ -167,11 +167,11 @@ function AvatarMenu({
         items[next]?.focus();
       }
     };
-    window.addEventListener("mousedown", out);
+    const offOut = onPressAnywhere(out);
     window.addEventListener("keydown", key);
     window.addEventListener("blur", onClose);
     return () => {
-      window.removeEventListener("mousedown", out);
+      offOut();
       window.removeEventListener("keydown", key);
       window.removeEventListener("blur", onClose);
     };

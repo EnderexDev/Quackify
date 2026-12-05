@@ -6,7 +6,47 @@ import { useEffect, useState, useSyncExternalStore, type MouseEvent } from "reac
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { t } from "../i18n";
 
-const win = getCurrentWindow();
+// The window, read on first use, never at import: importing this module has no side effect, so an
+// app that tests its UI in a browser with Tauri mocked inside the page (@tauri-apps/api/mocks) can
+// import it before the mocks exist.
+let current: ReturnType<typeof getCurrentWindow> | null = null;
+const win = () => (current ??= getCurrentWindow());
+
+// ---- A press anywhere, the title bar included, for a popup that closes on a click outside ----
+
+type Press = WindowEventMap["mousedown"];
+
+/**
+ * Calls `handler` on every mousedown in the window, a press on the title bar included; returns the
+ * remover. Tauri's drag script listens on document in the bubble phase and, over a drag region
+ * (bare or "deep"), calls preventDefault and stopImmediatePropagation, so a bubble listener on
+ * window (or on document, added after Tauri's) never hears a press on the bar. The handler still
+ * runs in the bubble phase, so a press a popup's own stopPropagation keeps (a menu opened from it)
+ * stays kept; a press the bubble phase never got and whose default was prevented (Tauri's drag)
+ * reaches it once the event is over, through a capture listener.
+ */
+export function onPressAnywhere(handler: (e: Press) => void): () => void {
+  let heard: Press | null = null;
+  const timers = new Set<number>();
+  const bubble = (e: Press) => {
+    heard = e;
+    handler(e);
+  };
+  const capture = (e: Press) => {
+    const id = window.setTimeout(() => {
+      timers.delete(id);
+      if (heard !== e && e.defaultPrevented) handler(e);
+    }, 0);
+    timers.add(id);
+  };
+  window.addEventListener("mousedown", bubble);
+  window.addEventListener("mousedown", capture, true);
+  return () => {
+    window.removeEventListener("mousedown", bubble);
+    window.removeEventListener("mousedown", capture, true);
+    timers.forEach((id) => window.clearTimeout(id));
+  };
+}
 
 // ---- The window's state: one store and one Resized listener for every piece that shows it ----
 
@@ -18,7 +58,7 @@ let reads = 0;
 
 function readWindowState() {
   const mine = ++reads;
-  Promise.all([win.isMaximized(), win.isFullscreen()]).then(
+  Promise.all([win().isMaximized(), win().isFullscreen()]).then(
     ([max, full]) => {
       // Only the newest read counts: an older one landing late would show a state already gone.
       if (mine !== reads || (max === windowState.max && full === windowState.full)) return;
@@ -32,7 +72,7 @@ function readWindowState() {
 function subscribeWindowState(f: () => void) {
   stateListeners.add(f);
   if (!resized) {
-    resized = win.onResized(readWindowState);
+    resized = win().onResized(readWindowState);
     readWindowState();
   }
   return () => {
@@ -90,14 +130,14 @@ export function WindowControls() {
   return (
     // The gaps between the buttons drag the window, as on Windows' own title bar; the buttons don't.
     <div className="window-controls" data-tauri-drag-region>
-      <button className="kit-icon-btn" onClick={() => win.minimize()} aria-label={t("Minimize")} title={t("Minimize")}>
+      <button className="kit-icon-btn" onClick={() => win().minimize()} aria-label={t("Minimize")} title={t("Minimize")}>
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
           <path d="M2 6h8" stroke="currentColor" strokeWidth="1.4" />
         </svg>
       </button>
       <button
         className="kit-icon-btn"
-        onClick={() => win.toggleMaximize()}
+        onClick={() => win().toggleMaximize()}
         aria-label={max ? t("Restore") : t("Maximize")}
         title={max ? t("Restore") : t("Maximize")}
       >
@@ -112,7 +152,7 @@ export function WindowControls() {
           </svg>
         )}
       </button>
-      <button className="kit-icon-btn close" onClick={() => win.close()} aria-label={t("Close")} title={t("Close")}>
+      <button className="kit-icon-btn close" onClick={() => win().close()} aria-label={t("Close")} title={t("Close")}>
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden>
           <path d="M3 3l6 6M9 3l-6 6" stroke="currentColor" strokeWidth="1.4" />
         </svg>
@@ -147,7 +187,7 @@ export function WindowEdges() {
   const grab = (direction: "North" | "NorthWest" | "NorthEast") => (e: MouseEvent) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    win.startResizeDragging(direction).catch(() => {});
+    win().startResizeDragging(direction).catch(() => {});
   };
   return (
     <>

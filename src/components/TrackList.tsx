@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type Mutab
 import { areSaved } from "../api/library";
 import type { Track } from "../api/types";
 import { t } from "../i18n";
+import { onPressAnywhere } from "./WindowControls";
 import { useNav } from "../state/nav";
 import { usePlayerNow, usePlayerSelect } from "../state/player";
 import { knownSaved, useSaved } from "../state/saved";
@@ -126,8 +127,7 @@ export function TrackList({
       setSelected(new Set());
       anchor.current = null;
     };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    return onPressAnywhere(onDown);
   }, [anySelected]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {

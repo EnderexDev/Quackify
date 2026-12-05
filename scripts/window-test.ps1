@@ -72,6 +72,7 @@ param(
   # "rail": the rail's pinned covers and their open ring (RailRingRun).
   # "player": the player with a fake song, episode and other device playing (PlayerRun).
   # "blur": a measurement, not in the default list: the frame cost of blurred cards, and the app as shipped (BlurRun).
+  # "outside": a press on the title bar closes every popup that closes on a click outside (OutsideRun).
   # "home": the Home page over a faked local history (HomeRun).
   # "entry", "settings", "overlays": the entry screens, Settings and the overlays in the new layout
   # (EntryRun, SettingsRun, OverlaysRun), both themes, 1280x800 and 960x620.
@@ -80,7 +81,7 @@ param(
   # "collections": the collection pages (CollectionsRun, window-test-collections.ps1).
   # "final": every page side by side in the final shell: one title style, one pill height, one card
   # look, the accent audit, navigation and a playing row (FinalRun, window-test-final.ps1).
-  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "rail", "player", "home", "entry", "settings", "overlays", "browse", "collections", "final"),
+  [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "rail", "player", "home", "entry", "settings", "overlays", "browse", "collections", "final", "outside"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
   [string]$SettingsFile = "$env:APPDATA\dev.enderex.quackify.dev\settings.json",
@@ -2511,6 +2512,63 @@ JSON.stringify(Object.fromEntries([['jam-pop', '18px'], ['tooltip', '10px'], ['s
     }
   }
 
+  # ------------------------------------------------- outside clicks on the bar ----
+  # Tauri's drag script (tauri 2.12, src/window/scripts/drag.js) listens to mousedown on document in
+  # the bubble phase and, over a drag region (bare or "deep"), calls preventDefault and
+  # stopImmediatePropagation: a popup that closes on a click outside from a bubble listener on
+  # window (or on document, registered after Tauri's) never hears a press on the title bar. Each
+  # popup is opened, a mousedown (detail 1, as a real first press) is sent from inside the page on
+  # an empty point of the bar (the bare .topbar, then a "deep" region), start_dragging held back by
+  # the recorder, and the popup must be gone.
+  function OutsideRun {
+    "--- outside clicks on the title bar close every popup"
+    SetSize 1280 800
+    Reload (FakePlayingCfg "pt" "simple" @{ playerLyrics = "both"; panel = $null }) ".playerbar"
+    FakePlaying @{} | Out-Null
+    if (-not (RecorderLive)) { Check "outside" "recorder live" $false "bar presses skipped"; return }
+    $liked = RailJs $RAIL.liked
+    $homeJs = RailJs $RAIL.home
+    $POPUPS = [ordered]@{
+      avatar    = @{ go = $homeJs; open = "document.querySelector('.avatar-btn').click()"; sel = ".avatar-menu" }
+      devices   = @{ go = $homeJs; open = "document.querySelector('.playerbar .devices > button').click()"; sel = ".devices-pop" }
+      jam       = @{ go = $homeJs; open = "document.querySelector('.playerbar .jam-btn').click()"; sel = ".jam-pop" }
+      lyrics    = @{ go = $homeJs; open = "document.querySelector('.playerbar .pb-lyrics button').click()"; sel = ".lyrics-pop" }
+      menu      = @{ go = $homeJs; open = "(() => { const c = document.querySelector('.main .card'); const b = c.getBoundingClientRect(); c.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: b.left + 40, clientY: b.top + 40, button: 2 })); })()"; sel = ".menu" }
+      sleep     = @{ go = $homeJs; open = "document.querySelector('.playerbar .pb-sleep')?.click()"; sel = ".menu"; episode = $true }
+      customize = @{ go = $homeJs; open = "document.querySelector('.home-customize-btn').click()"; sel = ".customize" }
+      selection = @{ go = $liked; open = "document.querySelectorAll('.main .track-row:not(.track-head)')[2].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true }))"; sel = ".main .track-row.selected" }
+    }
+    $targets = [ordered]@{ bare = ".topbar"; deep = ".topbar .topbar-crumb" }
+    foreach ($p in $POPUPS.Keys) {
+      $c = $POPUPS[$p]
+      foreach ($tk in $targets.Keys) {
+        if ($c.episode) { FakePlaying @{ kind = "episode"; pos = 1260000 } | Out-Null } else { FakePlaying @{} | Out-Null }
+        Eval $c.go | Out-Null
+        Start-Sleep -Milliseconds 1800
+        Eval $c.open | Out-Null
+        Start-Sleep -Milliseconds 600
+        $opened = [bool](Eval "!!document.querySelector('$($c.sel)')")
+        if (-not $opened) { Check "outside" "$p opens ($tk)" $false; continue }
+        $r = Eval @"
+(async () => {
+  const el = document.querySelector('$($targets[$tk])');
+  const n = __qtCalls.length;
+  el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 }));
+  el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 }));
+  await new Promise((r) => setTimeout(r, 500));
+  return JSON.stringify({ drag: __qtCalls.slice(n).includes('plugin:window|start_dragging'), open: !!document.querySelector('$($c.sel)') });
+})()
+"@ | ConvertFrom-Json
+        Check "outside" "$p closes on a press on the bar ($tk)" ($r.drag -and -not $r.open) "drag held back $($r.drag), still open $($r.open)"
+        Click $script:escKey
+        Eval "document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))" | Out-Null
+        Start-Sleep -Milliseconds 300
+      }
+    }
+    $sent = Eval "JSON.stringify(__qtCalls.filter((c) => /^spotify_(play_|pause|resume|next|previous|seek|set_|transfer|add_to|skip|edit)|^discord_/.test(c) && !__qtCfg.block.includes(c)))"
+    Check "outside" "no playback command sent" ($sent -eq "[]") $sent
+  }
+
   # ---------------------------------------------------------------- run ----
 
   # A name no section answers to stops the run here (the names are read from this file).
@@ -2551,6 +2609,7 @@ JSON.stringify(Object.fromEntries([['jam-pop', '18px'], ['tooltip', '10px'], ['s
     if ($Screens -contains "settings") { SettingsRun }
     if ($Screens -contains "overlays") { OverlaysRun }
     if ($Screens -contains "browse") { BrowseRun }
+    if ($Screens -contains "outside") { OutsideRun }
     if ($Screens -contains "collections") { . (Join-Path $PSScriptRoot "window-test-collections.ps1"); CollectionsRun }
     if ($Screens -contains "final") { . (Join-Path $PSScriptRoot "window-test-final.ps1"); FinalRun }
     if (-not $SkipExtras) { ShellExtras }

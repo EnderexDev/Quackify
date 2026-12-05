@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { play } from "../api/spotify";
 import { useDiscordPresence } from "../state/discord";
 import { useJam } from "../state/jam";
+import { onPressAnywhere } from "./WindowControls";
 import { activeLine, useLyrics } from "../state/lyrics";
 import { useProgressMode } from "../state/meter";
 import { useNav } from "../state/nav";
@@ -305,10 +306,10 @@ function LyricsPopup({ track, onClose, onOpenPage }: { track: NowPlaying; onClos
       e.preventDefault();
       onClose();
     };
-    window.addEventListener("mousedown", onDown);
+    const offDown = onPressAnywhere(onDown);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      offDown();
       window.removeEventListener("keydown", onKey);
     };
   }, [onClose]);

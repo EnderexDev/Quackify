@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { usePlayer, type Device } from "../state/player";
 import { CloseIcon, DeviceIcon, DevicesIcon } from "./icons";
+import { onPressAnywhere } from "./WindowControls";
 
 // The device whose "Playing on" pill was closed. Only for this session, and only for that
 // device: another one taking over, or the music coming back here, brings the pill back.
@@ -35,10 +36,10 @@ export function DevicePicker() {
     if (!open) return;
     const onDown = (e: MouseEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    window.addEventListener("mousedown", onDown);
+    const offDown = onPressAnywhere(onDown);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      offDown();
       window.removeEventListener("keydown", onKey);
     };
   }, [open]);

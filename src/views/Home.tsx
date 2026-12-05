@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { kindOf } from "../api/normalize";
 import { locale, t } from "../i18n";
 import { artist, collection, getHome, library, play, show, showEpisodes } from "../api/spotify";
+import { onPressAnywhere } from "../components/WindowControls";
 import type { Card as CardData, Episode, Section } from "../api/types";
 import { Card, ShelfRow } from "../components/Card";
 import { useContextMenu } from "../components/ContextMenu";
@@ -607,10 +608,10 @@ function Customize({ rows, layout, onClose }: { rows: Row[]; layout: HomeLayout;
       if (!box.current?.parentElement?.contains(e.target as Node)) onClose();
     };
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("mousedown", onDown);
+    const offDown = onPressAnywhere(onDown);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", onDown);
+      offDown();
       document.removeEventListener("keydown", onKey);
     };
   }, [onClose]);
