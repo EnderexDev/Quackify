@@ -203,6 +203,12 @@ pub fn setup(app: &tauri::App) {
     handle_args(app.handle(), &std::env::args().collect::<Vec<_>>());
 }
 
+/// Whether Quackify writes the plain spotify: key: none exists, or it already runs a Quackify
+/// (its path follows where Quackify runs from). Another program's command, the Spotify app's, stays.
+fn takes_spotify_key(current: Option<&str>) -> bool {
+    current.is_none_or(|cmd| cmd.to_lowercase().contains("quackify.exe"))
+}
+
 #[cfg(windows)]
 mod registry {
     use winreg::RegKey;
@@ -231,6 +237,22 @@ mod registry {
             set(r"Software\RegisteredApplications", APP_NAME, CAPABILITIES)
         };
         write().map_err(|e| e.to_string())?;
+        // With no Spotify app installed, Windows has no spotify: key at all, and Discord takes that
+        // as "Spotify is not installed" and refuses Listen Along (05/12/26). The key goes to
+        // Quackify then; a real Spotify's key is left alone.
+        let current = RegKey::predef(HKEY_CLASSES_ROOT)
+            .open_subkey(r"spotify\shell\open\command")
+            .and_then(|k| k.get_value::<String, _>(""))
+            .ok();
+        if super::takes_spotify_key(current.as_deref()) {
+            let write = || -> std::io::Result<()> {
+                set(r"Software\Classes\spotify", "", "URL:spotify")?;
+                set(r"Software\Classes\spotify", "URL Protocol", "")?;
+                set(r"Software\Classes\spotify\DefaultIcon", "", &format!("\"{exe}\",0"))?;
+                set(r"Software\Classes\spotify\shell\open\command", "", &format!("\"{exe}\" \"%1\""))
+            };
+            write().map_err(|e| e.to_string())?;
+        }
         notify_changed();
         Ok(())
     }
@@ -267,7 +289,15 @@ mod registry {
 
 #[cfg(test)]
 mod tests {
-    use super::{resolve_short, short_link, to_uri};
+    use super::{resolve_short, short_link, takes_spotify_key, to_uri};
+
+    #[test]
+    fn the_spotify_key_goes_to_quackify_only_when_no_other_app_has_it() {
+        assert!(takes_spotify_key(None));
+        assert!(takes_spotify_key(Some(r#""C:\Users\a\AppData\Local\Quackify\quackify.exe" "%1""#)));
+        assert!(takes_spotify_key(Some(r#""E:\Quackify\Quackify.exe" "%1""#)));
+        assert!(!takes_spotify_key(Some(r#""C:\Users\a\AppData\Roaming\Spotify\Spotify.exe" --protocol-uri="%1""#)));
+    }
 
     #[test]
     fn links_of_every_shape_become_uris() {

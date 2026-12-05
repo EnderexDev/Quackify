@@ -17,6 +17,7 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 - **window:** Quackify now draws its own title bar instead of the Windows one. The app's top bar moves the window (a double click maximizes it) and carries its own minimize, maximize and close buttons; the login, loading, web player and error screens have them too. Close still sends Quackify to the tray when that setting is on. The Snap Layouts menu that Windows shows over the maximize button is gone with the old frame.
 
 ### Fixed
+- **discord:** on a PC without the Spotify app, Discord's "Listen Along" no longer says Spotify is not installed. Quackify now takes the spotify: links when no other app has them.
 - **cinema mode:** a long sung line no longer gets cut off on the right edge when it grows.
 - **startup:** Quackify no longer closes by itself now and then right after opening.
 
