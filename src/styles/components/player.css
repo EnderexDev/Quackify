@@ -167,11 +167,13 @@
   flex: none;
 }
 
+/* In the 80px row: the play button (40), 4 and the bar (22) leave 7px above and below, room for
+   the button's hover zoom (40 + 6 + 26 left 4, and the zoom took most of it: 05/12/26). */
 .pb-center {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -261,6 +263,10 @@
   gap: 8px;
   width: 100%;
   max-width: 640px;
+}
+
+.playerbar .progress {
+  height: 22px;
 }
 
 .time {
@@ -470,10 +476,10 @@
     grid-template-columns: minmax(160px, 1fr) minmax(240px, 1.6fr) auto;
   }
 
-  /* The 72px row: the buttons (40) and a shorter bar fit with room above and below (40 + 6 + 26
-     left the bar's box past the panel's edge). */
-  .playerbar .pb-center {
-    gap: 4px;
+  /* The 72px row: a smaller play button (36), 4 and a shorter bar (20) leave 6px above and below. */
+  .playerbar .pb-play {
+    width: 36px;
+    height: 36px;
   }
 
   .playerbar .progress {
