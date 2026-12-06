@@ -556,8 +556,14 @@ impl Hub {
     }
 
     /// What this app's player does, from its events: stopped, or loading and playing again.
-    pub fn set_local_stopped(&self, stopped: bool) {
-        self.local_stopped.store(stopped, Ordering::SeqCst);
+    /// A change reads the cluster again: a read already on the way took the old flag, and with
+    /// nothing else moving it stayed on screen. Discord's Listen Along stops this player when a
+    /// song ends before the next one arrives, then plays that one a second later, and the page
+    /// showed "paused at 0:00" over the music (05/12/26).
+    pub fn set_local_stopped(self: &Arc<Self>, stopped: bool) {
+        if self.local_stopped.swap(stopped, Ordering::SeqCst) != stopped {
+            self.schedule_refresh();
+        }
     }
 
     /// This app's player has `uri`, the song asked of it (a preloaded, gapless one arrives with

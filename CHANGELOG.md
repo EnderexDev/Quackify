@@ -9,6 +9,8 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ### Fixed
 - **discord:** with "Listen Along", a song that takes long to load no longer starts that many seconds behind your friend. Quackify skips ahead by the time the load took.
+- **discord:** with "Listen Along", the player no longer shows "paused at 0:00" while the music plays, when a song ends just before your friend's next one arrives.
+- **player:** the play button has more room above and below, also when the mouse is over it.
 - **player:** the "Single" tag of a card no longer shows over the "Playing on" pill above the player.
 
 ## [1.0.12] - 2026-12-05
