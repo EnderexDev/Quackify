@@ -471,14 +471,13 @@ impl Hub {
         self.view.lock().unwrap().active_device_id.is_none()
     }
 
-    /// The last playback seen, its position moved forward while it was playing.
+    /// The last playback seen, its position moved forward while it was playing. A song that
+    /// would have ended meanwhile starts over: loading it at its end played nothing, and Play
+    /// pressed after a dropped connection stayed silent (06/12/26).
     pub fn resume_point(&self) -> Option<Playback> {
         let (mut p, at) = self.last_playback.lock().unwrap().clone()?;
         if p.is_playing {
-            p.position_ms += at.elapsed().as_millis() as u64;
-            if p.duration_ms > 0 {
-                p.position_ms = p.position_ms.min(p.duration_ms);
-            }
+            p.position_ms = moved_on(p.position_ms, at.elapsed().as_millis() as u64, p.duration_ms);
         }
         Some(p)
     }
@@ -933,6 +932,13 @@ impl Hub {
     }
 }
 
+/// Where a song playing from `position_ms` is after `elapsed_ms`; back at 0 once it reached its
+/// end (`duration_ms` 0 is unknown and never wraps).
+fn moved_on(position_ms: u64, elapsed_ms: u64, duration_ms: u64) -> u64 {
+    let at = position_ms + elapsed_ms;
+    if duration_ms > 0 && at >= duration_ms { 0 } else { at }
+}
+
 fn random_hex() -> String {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1287,6 +1293,13 @@ mod tests {
         assert_eq!(parse_cluster(&c, "me").playback.unwrap().position_ms, 1000);
         c["active_device_id"] = json!("");
         assert!(parse_cluster(&c, "me").playback.is_none());
+    }
+
+    #[test]
+    fn a_song_that_ended_while_away_resumes_from_the_start() {
+        assert_eq!(moved_on(100_000, 20_000, 131_564), 120_000, "still inside the song");
+        assert_eq!(moved_on(105_000, 30_000, 131_564), 0, "the 06/12/26 case, past the end");
+        assert_eq!(moved_on(100_000, 50_000, 0), 150_000, "unknown length never wraps");
     }
 
     #[test]

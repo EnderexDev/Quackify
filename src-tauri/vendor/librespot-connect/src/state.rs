@@ -259,6 +259,11 @@ impl ConnectState {
         self.request.is_active
     }
 
+    /// Quackify: how long ago this device became active, while it is.
+    pub fn active_for(&self) -> Option<std::time::Duration> {
+        self.active_since.and_then(|since| SystemTime::now().duration_since(since).ok())
+    }
+
     /// Returns the `is_playing` value as perceived by other connect devices
     ///
     /// see [ConnectState::set_status]

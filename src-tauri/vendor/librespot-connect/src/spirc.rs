@@ -941,8 +941,14 @@ impl SpircTask {
         if let Some(cluster) = cluster_update.cluster.take() {
             let became_inactive = self.connect_state.is_active()
                 && cluster.active_device_id != self.session.device_id();
-            if became_inactive {
-                info!("device became inactive");
+            // Quackify: see still_ours.
+            if became_inactive
+                && still_ours(&cluster.active_device_id, self.connect_state.active_for())
+            {
+                info!("cluster with no active device right after activating: keeping the playback here");
+                self.update_state = true;
+            } else if became_inactive {
+                info!("device became inactive (active device now <{}>)", cluster.active_device_id);
                 self.handle_disconnect().await?;
                 self.handle_stop();
             } else if self.connect_state.is_active() {
@@ -1924,9 +1930,29 @@ fn catch_up(asked_at: i64, now: i64) -> u32 {
     if late > CATCH_UP_AFTER_MS { u32::try_from(late).unwrap_or(u32::MAX) } else { 0 }
 }
 
+/// Quackify: a cluster naming no active device, this soon after this device became active, is
+/// an update sent before the server saw the activation, not another device taking over. On
+/// 06/12/26 the connection dropped during Discord's Listen Along; the new one took the music
+/// back and, a second later, a cluster with an empty active device stopped it for good.
+const ACTIVATION_GRACE: Duration = Duration::from_secs(10);
+
+fn still_ours(active_device_id: &str, active_for: Option<Duration>) -> bool {
+    active_device_id.is_empty() && active_for.is_some_and(|d| d < ACTIVATION_GRACE)
+}
+
 #[cfg(test)]
 mod quackify_tests {
-    use super::catch_up;
+    use super::{catch_up, still_ours};
+    use std::time::Duration;
+
+    #[test]
+    fn an_empty_cluster_right_after_activating_keeps_the_playback() {
+        let s = Duration::from_secs;
+        assert!(still_ours("", Some(s(1))), "the 06/12/26 case, a second after the take-back");
+        assert!(!still_ours("", Some(s(10))), "past the grace, no active device stops it");
+        assert!(!still_ours("", None), "a device that never activated");
+        assert!(!still_ours("9e48dd34", Some(s(1))), "another device taking over always wins");
+    }
 
     #[test]
     fn a_slow_remote_play_catches_up_the_whole_load() {

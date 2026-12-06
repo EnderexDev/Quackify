@@ -7,6 +7,10 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Fixed
+- **discord:** with "Listen Along", a short drop of the connection to Spotify should no longer stop the music for good. Quackify took the music back after reconnecting and then let a late update stop it a second later.
+- **player:** pressing play after the connection dropped plays the song from the start when it would have ended meanwhile, instead of loading it at its end in silence.
+
 ## [1.0.13] - 2026-12-06
 
 ### Fixed
