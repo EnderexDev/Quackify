@@ -3908,7 +3908,7 @@ dependencies = [
 
 [[package]]
 name = "quackify"
-version = "1.0.14"
+version = "1.0.15"
 dependencies = [
  "auto-launch",
  "cpal",
