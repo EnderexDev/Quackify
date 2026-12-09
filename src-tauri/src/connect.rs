@@ -507,10 +507,23 @@ impl Hub {
                     log::warn!("connect: cluster read after reconnecting failed: {e}");
                 }
             }
-            if !hub.inactive() {
+            // The cluster can still name this device id as active: that is the dead session's
+            // playback, which the new spirc does not hold, so only another device stops the
+            // take-back. resume() would send play to a spirc that is not active and drop it
+            // (09/12/26 drop test: the device stayed with nothing active and Discord stopped).
+            let taken = {
+                let v = hub.view.lock().unwrap();
+                v.active_device_id.as_ref().is_some_and(|a| *a != v.local_device_id)
+            };
+            if taken {
+                log::info!("connect: another device took the music while reconnecting");
                 return;
             }
-            match hub.resume().await {
+            let restored = match hub.resume_point() {
+                Some(p) => hub.restore(&p, p.track_uri.clone(), p.position_ms, true),
+                None => Err(NOTHING_TO_RESUME.to_string()),
+            };
+            match restored {
                 Ok(()) => log::info!("connect: took the music back after reconnecting"),
                 Err(e) => log::warn!("connect: music not taken back after reconnecting: {e}"),
             }
@@ -529,7 +542,8 @@ impl Hub {
         let context = from
             .context_uri
             .as_deref()
-            .filter(|c| in_context && c.starts_with("spotify:") && !c.starts_with("spotify:web-api"));
+            // Discord's Listen Along loads "spotify:webapi:..." contexts, which the server answers 400.
+            .filter(|c| in_context && c.starts_with("spotify:") && !c.starts_with("spotify:web-api") && !c.starts_with("spotify:webapi"));
         let request = match context {
             Some(context) => LoadRequest::from_context_uri(
                 self.resolvable(context),

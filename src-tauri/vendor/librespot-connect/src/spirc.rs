@@ -37,7 +37,7 @@ use protobuf::MessageField;
 use std::{
     future::Future,
     sync::Arc,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use thiserror::Error;
@@ -97,6 +97,9 @@ struct SpircTask {
     context_resolver: ContextResolver,
 
     shutdown: bool,
+    /// Quackify: set by [Spirc::hand_over]. The device id now belongs to a newer session, so
+    /// this one never again tells Spotify anything about it.
+    handed_over: Arc<AtomicBool>,
     session: Session,
 
     /// is set when transferring, and used after resolving the contexts to finish the transfer
@@ -146,9 +149,19 @@ const UPDATE_STATE_DELAY: Duration = Duration::from_millis(200);
 /// The spotify connect handle
 pub struct Spirc {
     commands: mpsc::UnboundedSender<SpircCommand>,
+    handed_over: Arc<AtomicBool>,
 }
 
 impl Spirc {
+    /// Quackify: a new session with the same device id replaces this one, whose connection
+    /// dropped. From now on this spirc sends no state, no "inactive" and no device deletion: its
+    /// shutdown farewell went out with the shared device id right after the new session took
+    /// the music back, and Spotify showed the device as gone. Discord's Listen Along read that
+    /// and stopped (08/12/26 23:52, and the 06/12 cluster with no active device).
+    pub fn hand_over(&self) {
+        self.handed_over.store(true, Ordering::SeqCst);
+    }
+
     /// Initializes a new spotify connect device
     ///
     /// The returned tuple consists out of a handle to the [`Spirc`] that
@@ -222,6 +235,7 @@ impl Spirc {
         let _ = session.login5().auth_token().await?;
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let handed_over = Arc::new(AtomicBool::new(false));
 
         let player_events = player.get_player_event_channel();
 
@@ -251,6 +265,7 @@ impl Spirc {
             context_resolver: ContextResolver::new(session.clone()),
 
             shutdown: false,
+            handed_over: handed_over.clone(),
             session,
 
             transfer_state: None,
@@ -260,7 +275,7 @@ impl Spirc {
             spirc_id,
         };
 
-        let spirc = Spirc { commands: cmd_tx };
+        let spirc = Spirc { commands: cmd_tx, handed_over };
 
         let initial_volume = task.connect_state.device_info().volume;
         task.connect_state.set_volume(0);
@@ -567,7 +582,11 @@ impl SpircTask {
             }
         }
 
-        if !self.shutdown && self.connect_state.is_active() {
+        let handed_over = self.handed_over.load(Ordering::SeqCst);
+        if handed_over {
+            info!("spirc ends without a farewell: the device id belongs to a newer session");
+        }
+        if !self.shutdown && !handed_over && self.connect_state.is_active() {
             warn!("unexpected shutdown");
             if let Err(why) = self.handle_disconnect().await {
                 error!("error during disconnecting: {why}")
@@ -575,9 +594,11 @@ impl SpircTask {
         }
 
         // this should clear the active session id, leaving an empty state
-        if let Err(why) = self.session.spclient().delete_connect_state_request().await {
-            error!("error during connect state deletion: {why}")
-        };
+        if !handed_over {
+            if let Err(why) = self.session.spclient().delete_connect_state_request().await {
+                error!("error during connect state deletion: {why}")
+            };
+        }
 
         self.session.dealer().close().await;
     }
@@ -1239,6 +1260,9 @@ impl SpircTask {
     }
 
     async fn handle_disconnect(&mut self) -> Result<(), Error> {
+        if self.handed_over.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         self.context_resolver.clear();
 
         self.play_status = SpircPlayStatus::Stopped {};
@@ -1879,6 +1903,9 @@ impl SpircTask {
     }
 
     async fn notify(&mut self) -> Result<(), Error> {
+        if self.handed_over.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         self.connect_state.set_status(&self.play_status);
 
         if self.connect_state.is_playing() {

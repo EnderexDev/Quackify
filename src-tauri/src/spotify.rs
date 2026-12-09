@@ -91,6 +91,8 @@ async fn revive_inner(app: AppHandle, generation: u64) {
         let slot = state.0.lock().await;
         // A deliberate shutdown (quit, logout, a settings reconnect) already took this engine out.
         let Some(old) = slot.as_ref().filter(|e| e.generation == generation) else { return };
+        // The new session reuses this device id: the old one must not say it left (see hand_over).
+        old.hand_over();
         (old.hub.resume_point(), old.hub.active_here() == Some(true))
     };
     for attempt in 0.. {
@@ -124,6 +126,17 @@ async fn revive_inner(app: AppHandle, generation: u64) {
 }
 
 impl Engine {
+    /// A newer engine with the same device id replaces this one: this one stays silent towards
+    /// Spotify from now on (see Spirc::hand_over).
+    fn hand_over(&self) {
+        #[cfg(debug_assertions)]
+        if std::env::var_os("QUACKIFY_DROP_TEST_NO_HANDOVER").is_some() {
+            log::warn!("[drop-test] hand_over skipped (the code before the fix)");
+            return;
+        }
+        self.spirc.hand_over();
+    }
+
     async fn shutdown(&self) {
         // The song playing still goes to the history, while the session can send it.
         self.listening.flush().await;
@@ -253,6 +266,10 @@ async fn connect(app: &AppHandle, credentials: Credentials) -> Result<Engine, St
     });
     let spirc = Arc::new(spirc);
     let hub = Hub::start(app.clone(), session.clone(), spirc.clone(), mixer);
+    #[cfg(debug_assertions)]
+    if generation == 1 && std::env::var_os("QUACKIFY_DROP_TEST").is_some() {
+        drop_test(app.clone(), session.clone(), hub.clone());
+    }
     let listening = Listening::new(app.clone(), session.clone(), hub.clone(), bitrate);
 
     let mut events = player.get_player_event_channel();
@@ -382,6 +399,8 @@ pub async fn reconnect(app: &AppHandle) -> Result<(), String> {
             log::warn!("settings: playback not handed over: {e}");
         }
     }
+    // Same device id as the new engine: its farewell would take the new one out (see hand_over).
+    old.hand_over();
     old.shutdown().await;
     *slot = Some(engine);
     Ok(())
@@ -449,6 +468,7 @@ pub async fn spotify_restore(app: AppHandle, state: State<'_, SpotifyState>) -> 
             None => slot.take(),
         };
         if let Some(old) = old {
+            old.hand_over();
             // Off the splash: a dead session can take FLUSH_WAIT to give up on the history.
             tauri::async_runtime::spawn(async move { old.shutdown().await });
         }
@@ -978,4 +998,52 @@ mod tests {
             assert!(page.contains("html,body{height:100%;margin:0}"));
         }
     }
+}
+
+/// Debug builds, QUACKIFY_DROP_TEST set: takes the account's music to this device, kills the
+/// session as a dropped connection does (not through Engine::shutdown, so revive runs), then
+/// logs what the cluster says every 2 s, which is what Discord's Listen Along reads.
+#[cfg(debug_assertions)]
+fn drop_test(app: AppHandle, session: Session, hub: Arc<Hub>) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        let me = session.device_id().to_string();
+        log::warn!("[drop-test] taking the music to {me}");
+        if let Err(e) = hub.transfer(me.clone()).await {
+            log::warn!("[drop-test] transfer failed: {e}");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        log::warn!("[drop-test] before the drop: {}", probe(&session).await);
+        log::warn!("[drop-test] dropping the session");
+        session.shutdown();
+        for i in 0..25 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let state = app.state::<SpotifyState>();
+            let current = state.0.lock().await.as_ref().filter(|e| !e.session.is_invalid()).map(|e| e.session.clone());
+            match current {
+                Some(s) => log::warn!("[drop-test] t+{}s: {}", (i + 1) * 2, probe(&s).await),
+                None => log::warn!("[drop-test] t+{}s: no live session yet", (i + 1) * 2),
+            }
+        }
+        log::warn!("[drop-test] done");
+    });
+}
+
+#[cfg(debug_assertions)]
+async fn probe(session: &Session) -> String {
+    let bytes = match session.spclient().request(&http::Method::GET, "/connect-state/v1/cluster", None, None).await {
+        Ok(b) => b,
+        Err(e) => return format!("cluster read failed: {e}"),
+    };
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let active = v["active_device_id"].as_str().unwrap_or("");
+    let me = session.device_id();
+    let listed = v["devices"].as_object().is_some_and(|d| d.contains_key(me));
+    let ps = &v["player_state"];
+    format!(
+        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} track={}",
+        ps["is_playing"].as_bool().unwrap_or(false),
+        ps["is_paused"].as_bool().unwrap_or(false),
+        ps["track"]["uri"].as_str().unwrap_or("")
+    )
 }

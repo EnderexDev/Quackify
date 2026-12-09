@@ -7,6 +7,9 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Fixed
+- **discord:** with "Listen Along", a short drop of the connection to Spotify no longer ends the Listen Along. After reconnecting, the old connection told Spotify the device had left, Discord saw no device playing and stopped about 8 seconds later.
+
 ## [1.0.14] - 2026-12-06
 
 ### Fixed
