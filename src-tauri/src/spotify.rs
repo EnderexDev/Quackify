@@ -270,6 +270,10 @@ async fn connect(app: &AppHandle, credentials: Credentials) -> Result<Engine, St
     if generation == 1 && std::env::var_os("QUACKIFY_DROP_TEST").is_some() {
         drop_test(app.clone(), session.clone(), hub.clone());
     }
+    #[cfg(debug_assertions)]
+    if generation == 1 && std::env::var_os("QUACKIFY_END_TEST").is_some() {
+        end_test(session.clone(), hub.clone());
+    }
     let listening = Listening::new(app.clone(), session.clone(), hub.clone(), bitrate);
 
     let mut events = player.get_player_event_channel();
@@ -1029,6 +1033,43 @@ fn drop_test(app: AppHandle, session: Session, hub: Arc<Hub>) {
     });
 }
 
+/// Debug builds, QUACKIFY_END_TEST set: plays one track the way Discord's Listen Along does (a
+/// Web API context of one track, from near its end), sends the "friend's" next track 4 s after
+/// it ends, and logs the cluster every second. QUACKIFY_END_TEST_NO_HOLD runs the old ending,
+/// QUACKIFY_END_TEST_NO_NEXT sends no next track.
+#[cfg(debug_assertions)]
+fn end_test(session: Session, hub: Arc<Hub>) {
+    tauri::async_runtime::spawn(async move {
+        let play = |ctx: &str, uri: &str, seek: u32| {
+            serde_json::json!({
+                "endpoint": "play",
+                "context": { "uri": ctx, "url": format!("context://{ctx}"), "pages": [{ "tracks": [{ "uri": uri }] }] },
+                "play_origin": { "feature_identifier": "harmony" },
+                "options": { "skip_to": { "track_uri": uri }, "seek_to": seek },
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        let me = session.device_id().to_string();
+        // Underneath the Tree, 229638 ms: about 6.6 s left.
+        log::warn!("[end-test] first track, near its end");
+        if let Err(e) = hub.test_command(&me, play("spotify:webapi:quackifyendtest1", "spotify:track:3nAp4IvdMPPWEH9uuXFFV5", 223_000)).await {
+            log::warn!("[end-test] play failed: {e}");
+        }
+        for i in 1..=20 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            log::warn!("[end-test] t+{i}s: {}", probe(&session).await);
+            if i == 11 && std::env::var_os("QUACKIFY_END_TEST_NO_NEXT").is_none() {
+                log::warn!("[end-test] the friend's next track arrives");
+                if let Err(e) = hub.test_command(&me, play("spotify:webapi:quackifyendtest2", "spotify:track:6weNBdeZBx7V6EcexzdCuo", 1_000)).await {
+                    log::warn!("[end-test] next play failed: {e}");
+                }
+            }
+        }
+        let _ = hub.pause().await;
+        log::warn!("[end-test] done");
+    });
+}
+
 #[cfg(debug_assertions)]
 async fn probe(session: &Session) -> String {
     let bytes = match session.spclient().request(&http::Method::GET, "/connect-state/v1/cluster", None, None).await {
@@ -1041,9 +1082,11 @@ async fn probe(session: &Session) -> String {
     let listed = v["devices"].as_object().is_some_and(|d| d.contains_key(me));
     let ps = &v["player_state"];
     format!(
-        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} track={}",
+        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} track={} pos={} speed={}",
         ps["is_playing"].as_bool().unwrap_or(false),
         ps["is_paused"].as_bool().unwrap_or(false),
-        ps["track"]["uri"].as_str().unwrap_or("")
+        ps["track"]["uri"].as_str().unwrap_or(""),
+        ps["position_as_of_timestamp"],
+        ps["playback_speed"]
     )
 }

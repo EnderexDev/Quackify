@@ -7,6 +7,9 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Fixed
+- **discord:** with "Listen Along", the end of a song should no longer end the Listen Along while the friend keeps playing. Quackify showed itself paused the moment the song ended, a second before the friend's next song arrived, and Discord stopped the Listen Along. It now keeps showing the song as playing for up to 10 seconds while the next one comes.
+
 ## [1.0.15] - 2026-12-09
 
 ### Fixed

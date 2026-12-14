@@ -408,6 +408,12 @@ impl Hub {
         }
     }
 
+    /// Debug builds: a connect command to any device, as another app would send it.
+    #[cfg(debug_assertions)]
+    pub async fn test_command(self: &Arc<Self>, to: &str, command: Value) -> Result<(), String> {
+        self.remote_command(to, command).await
+    }
+
     async fn remote_command(self: &Arc<Self>, to: &str, mut command: Value) -> Result<(), String> {
         command["logging_params"] = json!({ "command_id": random_hex() });
         let body = json!({ "command": command }).to_string();

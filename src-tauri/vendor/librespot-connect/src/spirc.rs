@@ -80,6 +80,9 @@ struct SpircTask {
     play_status: SpircPlayStatus,
     /// Quackify: when a remote play from the middle of a song was asked, until it plays.
     catch_up_from: Option<i64>,
+    /// Quackify: a web-api track that ended with nothing after it keeps showing as playing
+    /// until then, waiting for the next play (see END_HOLD).
+    end_hold_until: Option<tokio::time::Instant>,
 
     connection_id_update: BoxedStreamResult<String>,
     connect_state_update: BoxedStreamResult<ClusterUpdate>,
@@ -249,6 +252,7 @@ impl Spirc {
             play_request_id: None,
             play_status: SpircPlayStatus::Stopped,
             catch_up_from: None,
+            end_hold_until: None,
 
             connection_id_update,
             connect_state_update,
@@ -463,8 +467,15 @@ impl SpircTask {
             // when state and volume update have a higher priority than context resolving
             // because of that the context resolving has to wait, so that the other tasks can finish
             let allow_context_resolving = !self.update_state && !self.update_volume;
+            let end_hold_until = self.end_hold_until;
 
             tokio::select! {
+                // Quackify: no next play arrived while the ended track was held: stop as before.
+                _ = async move { if let Some(at) = end_hold_until { tokio::time::sleep_until(at).await } }, if end_hold_until.is_some() => {
+                    info!("no play came {}s after the track ended, stopping", END_HOLD.as_secs());
+                    self.handle_stop();
+                    self.update_state = true;
+                },
                 // startup of the dealer requires a connection_id, which is retrieved at the very beginning
                 connection_id_update = self.connection_id_update.next() => unwrap! {
                     connection_id_update,
@@ -1279,6 +1290,7 @@ impl SpircTask {
     }
 
     fn handle_stop(&mut self) {
+        self.end_hold_until = None;
         self.player.stop();
         self.connect_state.update_position(0, self.now_ms());
         self.connect_state.clear_next_tracks();
@@ -1744,6 +1756,20 @@ impl SpircTask {
         if has_next_track {
             self.add_autoplay_resolving_when_required();
             self.load_track(continue_playing, 0)
+        } else if continue_playing && holds_end_of_track(self.connect_state.context_uri()) {
+            info!("web-api track ended with nothing after it, showing it as playing for {}s while the next play comes", END_HOLD.as_secs());
+            self.end_hold_until = Some(tokio::time::Instant::now() + END_HOLD);
+            // next_track took the ended track off: put it back as the current one (the
+            // context's last), or the cluster shows no track at all while it waits.
+            let last = self
+                .connect_state
+                .get_context(ContextType::Default)
+                .map(|c| c.tracks.len().saturating_sub(1))
+                .unwrap_or_default();
+            if let Err(why) = self.connect_state.reset_playback_to_position(Some(last)) {
+                warn!("couldn't keep the ended track during the hold: {why}")
+            }
+            Ok(())
         } else {
             info!("Not playing next track because there are no more tracks left in queue.");
             self.handle_stop();
@@ -1880,6 +1906,7 @@ impl SpircTask {
     fn load_track(&mut self, start_playing: bool, position_ms: u32) -> Result<(), Error> {
         // Quackify: a newer load is not the remote play catch_up_from was waiting on.
         self.catch_up_from = None;
+        self.end_hold_until = None;
         if self.connect_state.current_track(MessageField::is_none) {
             debug!("current track is none, stopping playback");
             self.handle_stop();
@@ -1967,10 +1994,31 @@ fn still_ours(active_device_id: &str, active_for: Option<Duration>) -> bool {
     active_device_id.is_empty() && active_for.is_some_and(|d| d < ACTIVATION_GRACE)
 }
 
+/// Quackify: Discord's Listen Along plays the friend's songs one at a time through the Web API,
+/// each as a context of one track. When the song ends here a moment before the friend's next one
+/// arrives, the stopped state published at the end makes Discord end the Listen Along (14/12/26,
+/// twice, the friend still playing). Such a track shows as playing for this long instead.
+const END_HOLD: Duration = Duration::from_secs(10);
+
+fn holds_end_of_track(context_uri: &str) -> bool {
+    if cfg!(debug_assertions) && std::env::var_os("QUACKIFY_END_TEST_NO_HOLD").is_some() {
+        return false;
+    }
+    context_uri == "spotify:web-api" || context_uri.starts_with("spotify:webapi:")
+}
+
 #[cfg(test)]
 mod quackify_tests {
-    use super::{catch_up, still_ours};
+    use super::{catch_up, holds_end_of_track, still_ours};
     use std::time::Duration;
+
+    #[test]
+    fn only_a_web_api_track_waits_for_the_next_play() {
+        assert!(holds_end_of_track("spotify:web-api"), "Discord's track after the fallback");
+        assert!(holds_end_of_track("spotify:webapi:2uvOkFDU2fv2ULhYDarDb6"), "Discord's own context");
+        assert!(!holds_end_of_track("spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"), "a playlist ending stops as before");
+        assert!(!holds_end_of_track("spotify:track:0bYg9bo50gSsH3LtXe2SQn"), "a track played from search");
+    }
 
     #[test]
     fn an_empty_cluster_right_after_activating_keeps_the_playback() {
