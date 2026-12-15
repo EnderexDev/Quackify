@@ -7,6 +7,10 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Changed
+
+- A pink waveform with a gold ribbon now marks Quackify. A green code badge distinguishes Dev in the taskbar and window.
+
 ## [1.0.15] - 2026-12-09
 
 ### Fixed
