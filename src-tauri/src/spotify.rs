@@ -1124,7 +1124,9 @@ async fn probe(session: &Session) -> String {
     let listed = v["devices"].as_object().is_some_and(|d| d.contains_key(me));
     let ps = &v["player_state"];
     format!(
-        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} buffering={} track={} pos={} speed={}",
+        "ctx={} provider={} playing={} paused={} buffering={} track={} pos={} speed={} listed={listed} active=<{active}> me=<{me}>",
+        ps["context_uri"].as_str().unwrap_or(""),
+        ps["track"]["provider"].as_str().unwrap_or(""),
         ps["is_playing"].as_bool().unwrap_or(false),
         ps["is_paused"].as_bool().unwrap_or(false),
         ps["is_buffering"].as_bool().unwrap_or(false),

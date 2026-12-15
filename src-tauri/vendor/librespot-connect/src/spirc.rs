@@ -1522,13 +1522,16 @@ impl SpircTask {
         );
         // The page goes in whole, as a resolved context would: the command's indexes keep
         // pointing at the same songs, and the context drops a track it cannot play the same way.
+        // Discord's own context uri (spotify:webapi:...) stays the context's, as the official app
+        // keeps it (measured 15/12/26): Discord may tell its Listen Along apart by it.
+        let as_uri = if context_uri.starts_with("spotify:webapi:") { context_uri } else { WEB_API_URI };
         if let Some(page) = page.filter(|p| !p.tracks.is_empty()) {
-            if self.load_context_from_tracks(page.clone()).is_ok() && self.has_default_tracks() {
+            if self.load_context_from_tracks_as(as_uri, page.clone()).is_ok() && self.has_default_tracks() {
                 return Ok(true);
             }
         }
         if let Some(PlayingTrack::Uri(uri)) = playing_track {
-            if self.load_context_from_tracks(vec![uri.clone()]).is_ok() && self.has_default_tracks() {
+            if self.load_context_from_tracks_as(as_uri, vec![uri.clone()]).is_ok() && self.has_default_tracks() {
                 return Ok(false);
             }
         }
@@ -1545,11 +1548,14 @@ impl SpircTask {
     }
 
     fn load_context_from_tracks(&mut self, tracks: impl Into<ContextPage>) -> Result<(), Error> {
-        const WEB_API_URI: &str = "spotify:web-api";
+        self.load_context_from_tracks_as(WEB_API_URI, tracks)
+    }
+
+    fn load_context_from_tracks_as(&mut self, uri: &str, tracks: impl Into<ContextPage>) -> Result<(), Error> {
         let ctx = Context {
             // by providing values for uri/url the player in the official client's isn't frozen
-            uri: Some(WEB_API_URI.into()),
-            url: Some(format!("context://{WEB_API_URI}")),
+            uri: Some(uri.into()),
+            url: Some(format!("context://{uri}")),
             pages: vec![tracks.into()],
             ..Default::default()
         };
@@ -2005,6 +2011,8 @@ fn still_ours(active_device_id: &str, active_for: Option<Duration>) -> bool {
 /// playing, buffering, speed 0, a second before the end (15/12/26): such a track shows that
 /// (ConnectState::set_waiting_at_end) for this long instead.
 const END_HOLD: Duration = Duration::from_secs(10);
+
+const WEB_API_URI: &str = "spotify:web-api";
 
 fn holds_end_of_track(context_uri: &str) -> bool {
     if cfg!(debug_assertions) && std::env::var_os("QUACKIFY_END_TEST_NO_HOLD").is_some() {
