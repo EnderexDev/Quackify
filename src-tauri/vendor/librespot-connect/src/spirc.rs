@@ -1757,7 +1757,7 @@ impl SpircTask {
             self.add_autoplay_resolving_when_required();
             self.load_track(continue_playing, 0)
         } else if continue_playing && holds_end_of_track(self.connect_state.context_uri()) {
-            info!("web-api track ended with nothing after it, showing it as playing for {}s while the next play comes", END_HOLD.as_secs());
+            info!("web-api track ended with nothing after it, waiting at its end (as the official app does) for {}s while the next play comes", END_HOLD.as_secs());
             self.end_hold_until = Some(tokio::time::Instant::now() + END_HOLD);
             // next_track took the ended track off: put it back as the current one (the
             // context's last), or the cluster shows no track at all while it waits.
@@ -1935,7 +1935,10 @@ impl SpircTask {
         }
         self.connect_state.set_status(&self.play_status);
 
-        if self.connect_state.is_playing() {
+        if self.end_hold_until.is_some() {
+            // Quackify: see END_HOLD.
+            self.connect_state.set_waiting_at_end(self.now_ms());
+        } else if self.connect_state.is_playing() {
             self.connect_state
                 .update_position_in_relation(self.now_ms());
         }
@@ -1997,7 +2000,10 @@ fn still_ours(active_device_id: &str, active_for: Option<Duration>) -> bool {
 /// Quackify: Discord's Listen Along plays the friend's songs one at a time through the Web API,
 /// each as a context of one track. When the song ends here a moment before the friend's next one
 /// arrives, the stopped state published at the end makes Discord end the Listen Along (14/12/26,
-/// twice, the friend still playing). Such a track shows as playing for this long instead.
+/// twice, the friend still playing). Showing it as playing with the position running past the end
+/// did not help either (21:30 the same day). The official app, which survives the turn, shows
+/// playing, buffering, speed 0, a second before the end (15/12/26): such a track shows that
+/// (ConnectState::set_waiting_at_end) for this long instead.
 const END_HOLD: Duration = Duration::from_secs(10);
 
 fn holds_end_of_track(context_uri: &str) -> bool {

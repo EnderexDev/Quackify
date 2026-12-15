@@ -382,6 +382,20 @@ impl ConnectState {
         player.timestamp = timestamp;
     }
 
+    /// Quackify: the state the official app shows between a Listen Along song's end and the next
+    /// song (measured 15/12/26): still playing, buffering, speed 0, the position frozen a second
+    /// before the end.
+    pub(crate) fn set_waiting_at_end(&mut self, timestamp: i64) {
+        let player = self.player_mut();
+        let at = player.duration.saturating_sub(1000).max(0);
+        player.is_playing = true;
+        player.is_paused = false;
+        player.is_buffering = true;
+        player.playback_speed = 0.;
+        player.position_as_of_timestamp = at;
+        player.timestamp = timestamp;
+    }
+
     pub fn update_duration(&mut self, duration: u32) {
         self.player_mut().duration = duration.into()
     }

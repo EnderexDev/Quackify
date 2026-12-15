@@ -271,6 +271,10 @@ async fn connect(app: &AppHandle, credentials: Credentials) -> Result<Engine, St
         drop_test(app.clone(), session.clone(), hub.clone());
     }
     #[cfg(debug_assertions)]
+    if generation == 1 && std::env::var_os("QUACKIFY_WATCH").is_some() {
+        watch(session.clone());
+    }
+    #[cfg(debug_assertions)]
     if generation == 1 && std::env::var_os("QUACKIFY_END_TEST").is_some() {
         end_test(session.clone(), hub.clone());
     }
@@ -1070,6 +1074,44 @@ fn end_test(session: Session, hub: Arc<Hub>) {
     });
 }
 
+/// Debug builds, QUACKIFY_WATCH set: only reads. Logs the cluster's player state every second
+/// for 15 minutes, to see what another device (the official app in a Listen Along) publishes
+/// when a song ends.
+#[cfg(debug_assertions)]
+fn watch(session: Session) {
+    tauri::async_runtime::spawn(async move {
+        let mut last = String::new();
+        for _ in 0..900 {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let line = match session.spclient().request(&http::Method::GET, "/connect-state/v1/cluster", None, None).await {
+                Ok(bytes) => {
+                    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                    let ps = &v["player_state"];
+                    format!(
+                        "active=<{}> playing={} paused={} buffering={} speed={} track={} provider={} ctx={} pos={} ts={} dur={} next={} next_provider={} opts={}",
+                        v["active_device_id"].as_str().unwrap_or(""),
+                        ps["is_playing"], ps["is_paused"], ps["is_buffering"], ps["playback_speed"],
+                        ps["track"]["uri"].as_str().unwrap_or(""),
+                        ps["track"]["provider"].as_str().unwrap_or(""),
+                        ps["context_uri"].as_str().unwrap_or(""),
+                        ps["position_as_of_timestamp"], ps["timestamp"], ps["duration"],
+                        ps["next_tracks"][0]["uri"].as_str().unwrap_or(""),
+                        ps["next_tracks"][0]["provider"].as_str().unwrap_or(""),
+                        ps["options"]
+                    )
+                }
+                Err(e) => format!("cluster read failed: {e}"),
+            };
+            // Only changes, with the time, so a song's end stands out.
+            if line != last {
+                log::warn!("[watch] {line}");
+                last = line;
+            }
+        }
+        log::warn!("[watch] done");
+    });
+}
+
 #[cfg(debug_assertions)]
 async fn probe(session: &Session) -> String {
     let bytes = match session.spclient().request(&http::Method::GET, "/connect-state/v1/cluster", None, None).await {
@@ -1082,9 +1124,10 @@ async fn probe(session: &Session) -> String {
     let listed = v["devices"].as_object().is_some_and(|d| d.contains_key(me));
     let ps = &v["player_state"];
     format!(
-        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} track={} pos={} speed={}",
+        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} buffering={} track={} pos={} speed={}",
         ps["is_playing"].as_bool().unwrap_or(false),
         ps["is_paused"].as_bool().unwrap_or(false),
+        ps["is_buffering"].as_bool().unwrap_or(false),
         ps["track"]["uri"].as_str().unwrap_or(""),
         ps["position_as_of_timestamp"],
         ps["playback_speed"]
