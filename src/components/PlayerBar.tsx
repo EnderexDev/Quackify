@@ -13,7 +13,7 @@ import { t } from "../i18n";
 import { currentQueue, repeatLabel, usePlayerNow, usePlayerSelect, type NowPlaying } from "../state/player";
 import { playerLyrics } from "../state/prefs";
 import { carriesSongs, droppedSongs, queueSongs, readDrop, useDrag } from "../state/drag";
-import { useSaved } from "../state/saved";
+import { knownSaved } from "../state/saved";
 import { sleepLabel, sleepMenu, useSleep, useSleepTimer } from "../state/sleep";
 import { notify, toast } from "../state/toast";
 import { toggleMini, useMiniOpen } from "../state/windows";
@@ -40,7 +40,7 @@ import {
   RepeatIcon,
   ShuffleIcon,
 } from "./icons";
-import { LikeButtonView } from "./LikeButton";
+import { LikeButton } from "./LikeButton";
 import { LyricLine } from "./LyricLine";
 import { openPlaylistPicker, trackMenu } from "./menus";
 import { ProgressBar } from "./ProgressBar";
@@ -62,7 +62,7 @@ const PlayerEffects = memo(function PlayerEffects() {
 });
 
 /** Isolated progress bar + timestamps: only this subtree ticks 4x/sec while playing and visible. */
-function PlaybackProgress() {
+const PlaybackProgress = memo(function PlaybackProgress() {
   const song = usePlayerSelect((p) => p.track);
   const playing = usePlayerSelect((p) => p.playing);
   const hasRemote = usePlayerSelect((p) => !!p.remoteDevice);
@@ -108,91 +108,138 @@ function PlaybackProgress() {
       <span className="time">{formatDuration(duration)}</span>
     </div>
   );
-}
+});
 
-/** `onPanel` toggles the queue; `panel` is the one open. */
-export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclude<Panel, null>) => void }) {
+/** Left side of the player bar: isolated so a song change only re-renders this block and progress. */
+const PlayerTrackInfo = memo(function PlayerTrackInfo() {
   const song = usePlayerSelect((p) => p.track);
-  const playing = usePlayerSelect((p) => p.playing);
-  const shuffle = usePlayerSelect((p) => p.shuffle);
-  const repeat = usePlayerSelect((p) => p.repeat);
-  const hasRemote = usePlayerSelect((p) => !!p.remoteDevice);
-  const getPlayer = usePlayerNow();
   const nav = useNav();
   const openMenu = useContextMenu();
-  const episode = !!song?.uri.startsWith("spotify:episode:");
-  const [lyricsPop, setLyricsPop] = useState(false);
   const lyricsPref = playerLyrics.use();
-  const miniOpen = useMiniOpen();
-  const sleep = useSleep();
-  const [saved, toggleSaved] = useSaved(song?.uri.startsWith("spotify:track:") ? song.uri : null);
-
-  const duration = song?.duration_ms ?? 0;
+  const episode = !!song?.uri.startsWith("spotify:episode:");
   const songOpen = nav.route.page === "song";
   const toggleSong = () => (songOpen ? nav.back() : nav.go({ page: "song" }));
-  const withPopup = lyricsPref === "popup" || lyricsPref === "both";
   const withLine = lyricsPref === "line" || lyricsPref === "both";
-  const jump = (ms: number) => {
-    const p = getPlayer();
-    p.seek(Math.min(Math.max(0, p.position() + ms), Math.max(0, duration - 1000)));
-  };
 
-  const sleepAt = (e: React.MouseEvent) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    openMenu({ clientX: r.left, clientY: r.top, preventDefault: () => {} }, sleepMenu(song?.uri ?? null, episode));
-  };
-  // Right click on the song: its menu, with the sleep timer at the end.
   const songMenu = (e: React.MouseEvent) => {
     if (!song) return;
     const sleepItem: MenuItem = { label: t("Sleep timer"), icon: "clock", submenu: () => sleepMenu(song.uri, episode) };
     const items: MenuItem[] = episode
       ? [{ label: t("Go to episode"), icon: "podcast", onClick: () => nav.open(song.uri) }, "separator", sleepItem]
-      : [...trackMenu(song, saved, nav), "separator", sleepItem];
+      : [...trackMenu(song, knownSaved(song.uri), nav), "separator", sleepItem];
     openMenu(e, items);
   };
 
   return (
-    <footer className={`playerbar ${hasRemote ? "remote" : ""} ${song && !playing ? "paused" : ""} ${song ? "" : "idle"} ${episode ? "episode" : ""}`}>
+    <div className="pb-left" onContextMenu={songMenu}>
+      {song && (
+        <>
+          <button className="pb-cover-btn" onClick={toggleSong} aria-label={songOpen ? t("Close the song page") : t("Open the song page")}>
+            <Cover src={song.image} className="pb-cover" />
+            <span className="pb-cover-hover">{songOpen ? <ChevronDownIcon size={22} /> : <ChevronUpIcon size={22} />}</span>
+          </button>
+          <div className="pb-text">
+            <a className="pb-title" onClick={() => (episode ? nav.open(song.uri) : song.album.uri && nav.open(song.album.uri))} title={song.name}>
+              {song.name}
+            </a>
+            <div className="pb-artists">
+              {song.artists.map((a, i) => (
+                <span key={a.uri || i}>
+                  {i > 0 && ", "}
+                  <a onClick={() => (a.uri ? nav.open(a.uri) : episode && nav.open(song.uri))}>{a.name}</a>
+                </span>
+              ))}
+            </div>
+            {withLine && !episode && <LyricLine track={song} />}
+          </div>
+          {song.uri.startsWith("spotify:track:") && (
+            <>
+              <LikeButton uri={song.uri} className="pb-like" />
+              <button
+                className="icon-btn pb-add"
+                aria-label={t("Add to playlist")}
+                title={t("Add to playlist")}
+                onClick={(e) => openPlaylistPicker(e.currentTarget, song, nav, openMenu)}
+              >
+                <PlaylistAddIcon size={18} />
+              </button>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+});
+
+/** Lyrics button + popup: reads the track only while the popup is open. */
+const LyricsControl = memo(function LyricsControl({ hasSong }: { hasSong: boolean }) {
+  const nav = useNav();
+  const lyricsPref = playerLyrics.use();
+  const [lyricsPop, setLyricsPop] = useState(false);
+  const songOpen = nav.route.page === "song";
+  const toggleSong = () => (songOpen ? nav.back() : nav.go({ page: "song" }));
+  const withPopup = lyricsPref === "popup" || lyricsPref === "both";
+
+  return (
+    <div className="pb-lyrics">
+      <button
+        className={`icon-btn ${(withPopup ? lyricsPop : songOpen) ? "on" : ""}`}
+        onClick={() => (withPopup ? setLyricsPop(!lyricsPop) : toggleSong())}
+        disabled={!hasSong && !songOpen}
+        aria-label={t("Lyrics")}
+        title={t("Lyrics")}
+      >
+        <MicIcon size={20} />
+      </button>
+      {withPopup && lyricsPop && (
+        <LyricsPopupHost
+          onClose={() => setLyricsPop(false)}
+          onOpenPage={() => {
+            setLyricsPop(false);
+            if (!songOpen) nav.go({ page: "song" });
+          }}
+        />
+      )}
+    </div>
+  );
+});
+
+function LyricsPopupHost({ onClose, onOpenPage }: { onClose: () => void; onOpenPage: () => void }) {
+  const song = usePlayerSelect((p) => p.track);
+  if (!song) return null;
+  return <LyricsPopup track={song} onClose={onClose} onOpenPage={onOpenPage} />;
+}
+
+/** `onPanel` toggles the queue; `panel` is the one open. */
+export const PlayerBar = memo(function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclude<Panel, null>) => void }) {
+  const hasSong = usePlayerSelect((p) => !!p.track);
+  const episode = usePlayerSelect((p) => !!p.track?.uri.startsWith("spotify:episode:"));
+  const playing = usePlayerSelect((p) => p.playing);
+  const shuffle = usePlayerSelect((p) => p.shuffle);
+  const repeat = usePlayerSelect((p) => p.repeat);
+  const hasRemote = usePlayerSelect((p) => !!p.remoteDevice);
+  const getPlayer = usePlayerNow();
+  const openMenu = useContextMenu();
+  const miniOpen = useMiniOpen();
+  const sleep = useSleep();
+
+  const jump = (ms: number) => {
+    const p = getPlayer();
+    const duration = p.track?.duration_ms ?? 0;
+    p.seek(Math.min(Math.max(0, p.position() + ms), Math.max(0, duration - 1000)));
+  };
+
+  const sleepAt = (e: React.MouseEvent) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    openMenu({ clientX: r.left, clientY: r.top, preventDefault: () => {} }, sleepMenu(getPlayer().track?.uri ?? null, episode));
+  };
+
+  return (
+    <footer className={`playerbar ${hasRemote ? "remote" : ""} ${hasSong && !playing ? "paused" : ""} ${hasSong ? "" : "idle"} ${episode ? "episode" : ""}`}>
       <PlayerEffects />
       <RemotePill />
       <QueueDrop />
-      <div className="pb-left" onContextMenu={songMenu}>
-        {song && (
-          <>
-            <button className="pb-cover-btn" onClick={toggleSong} aria-label={songOpen ? t("Close the song page") : t("Open the song page")}>
-              <Cover src={song.image} className="pb-cover" />
-              <span className="pb-cover-hover">{songOpen ? <ChevronDownIcon size={22} /> : <ChevronUpIcon size={22} />}</span>
-            </button>
-            <div className="pb-text">
-              <a className="pb-title" onClick={() => (episode ? nav.open(song.uri) : song.album.uri && nav.open(song.album.uri))} title={song.name}>
-                {song.name}
-              </a>
-              <div className="pb-artists">
-                {song.artists.map((a, i) => (
-                  <span key={a.uri || i}>
-                    {i > 0 && ", "}
-                    <a onClick={() => (a.uri ? nav.open(a.uri) : episode && nav.open(song.uri))}>{a.name}</a>
-                  </span>
-                ))}
-              </div>
-              {withLine && !episode && <LyricLine track={song} />}
-            </div>
-            {song.uri.startsWith("spotify:track:") && (
-              <>
-                <LikeButtonView saved={saved} onToggle={toggleSaved} className="pb-like" />
-                <button
-                  className="icon-btn pb-add"
-                  aria-label={t("Add to playlist")}
-                  title={t("Add to playlist")}
-                  onClick={(e) => openPlaylistPicker(e.currentTarget, song, nav, openMenu)}
-                >
-                  <PlaylistAddIcon size={18} />
-                </button>
-              </>
-            )}
-          </>
-        )}
-      </div>
+      <PlayerTrackInfo />
 
       <div className="pb-center">
         <div className="pb-buttons">
@@ -211,18 +258,18 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
               <button
                 className={`icon-btn pb-shuffle ${shuffle ? "on" : ""}`}
                 onClick={() => getPlayer().setShuffle(!shuffle)}
-                disabled={!song}
+                disabled={!hasSong}
                 aria-label={t("Shuffle")}
                 title={shuffle ? t("Shuffle on") : t("Shuffle off")}
               >
                 <ShuffleIcon size={18} />
               </button>
-              <button className="icon-btn" onClick={() => play.previous().catch(toast)} disabled={!song} aria-label={t("Previous")}>
+              <button className="icon-btn" onClick={() => play.previous().catch(toast)} disabled={!hasSong} aria-label={t("Previous")}>
                 <PrevIcon size={20} />
               </button>
             </>
           )}
-          <button className="pb-play" onClick={() => getPlayer().toggle()} disabled={!song} aria-label={playing ? t("Pause") : t("Play")}>
+          <button className="pb-play" onClick={() => getPlayer().toggle()} disabled={!hasSong} aria-label={playing ? t("Pause") : t("Play")}>
             {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
           </button>
           {episode ? (
@@ -234,13 +281,13 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
             </>
           ) : (
             <>
-              <button className="icon-btn" onClick={() => play.next().catch(toast)} disabled={!song} aria-label={t("Next")}>
+              <button className="icon-btn" onClick={() => play.next().catch(toast)} disabled={!hasSong} aria-label={t("Next")}>
                 <NextIcon size={20} />
               </button>
               <button
                 className={`icon-btn pb-repeat ${repeat !== "off" ? "on" : ""}`}
                 onClick={() => getPlayer().cycleRepeat()}
-                disabled={!song}
+                disabled={!hasSong}
                 aria-label={t("Repeat")}
                 title={repeatLabel(repeat)}
               >
@@ -253,27 +300,7 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
       </div>
 
       <div className="pb-right">
-        <div className="pb-lyrics">
-          <button
-            className={`icon-btn ${(withPopup ? lyricsPop : songOpen) ? "on" : ""}`}
-            onClick={() => (withPopup ? setLyricsPop(!lyricsPop) : toggleSong())}
-            disabled={!song && !songOpen}
-            aria-label={t("Lyrics")}
-            title={t("Lyrics")}
-          >
-            <MicIcon size={20} />
-          </button>
-          {withPopup && lyricsPop && song && (
-            <LyricsPopup
-              track={song}
-              onClose={() => setLyricsPop(false)}
-              onOpenPage={() => {
-                setLyricsPop(false);
-                if (!songOpen) nav.go({ page: "song" });
-              }}
-            />
-          )}
-        </div>
+        <LyricsControl hasSong={hasSong} />
         <button className={`icon-btn ${panel === "queue" ? "on" : ""}`} onClick={() => onPanel("queue")} aria-label={t("Queue")} title={t("Queue")}>
           <QueueIcon size={20} />
         </button>
@@ -292,7 +319,7 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
       </div>
     </footer>
   );
-}
+});
 
 /** The mic's popup: four lines of the lyrics with the sung one lit, and a way to the song page. */
 function LyricsPopup({ track, onClose, onOpenPage }: { track: NowPlaying; onClose: () => void; onOpenPage: () => void }) {
@@ -387,11 +414,11 @@ function LyricsPopup({ track, onClose, onOpenPage }: { track: NowPlaying; onClos
  * While songs, an album or a playlist are dragged, the bar turns into two drop zones: play them
  * right after the song playing, or add them at the end of the queue.
  */
-function QueueDrop() {
+const QueueDrop = memo(function QueueDrop() {
   const drag = useDrag();
   if (!drag) return null;
   return <QueueDropZones />;
-}
+});
 
 function QueueDropZones() {
   const trackName = usePlayerSelect((p) => p.track?.name ?? null);

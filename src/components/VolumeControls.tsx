@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { usePlayerNow, usePlayerSelect } from "../state/player";
 import { VolumeIcon } from "./icons";
@@ -74,7 +74,7 @@ export function VolumePercent({
 }
 
 /** Isolated mute button, slider and percent so volume changes re-render only these controls. */
-export function VolumeCluster() {
+export const VolumeCluster = memo(function VolumeCluster() {
   const volume = usePlayerSelect((p) => p.volume);
   const getPlayer = usePlayerNow();
   const [lastVolume, setLastVolume] = useState(0.5);
@@ -100,4 +100,4 @@ export function VolumeCluster() {
       <VolumePercent value={volume} onCommit={setVolume} onWheel={onVolumeWheel} />
     </>
   );
-}
+});

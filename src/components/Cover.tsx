@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import type { Kind } from "../api/types";
 import { FolderIcon, HeartIcon, MusicIcon } from "./icons";
 
@@ -11,7 +11,7 @@ const SHAPED = new Set<Kind>(["playlist", "album", "show", "folder"]);
  * icon for a folder. `shaped` adds what reaches outside the square, for covers big enough to
  * show it (cards and page headers); then `className` sizes the wrapper.
  */
-export function Cover({
+export const Cover = memo(function Cover({
   src,
   kind,
   shaped,
@@ -58,4 +58,4 @@ export function Cover({
       {art}
     </div>
   );
-}
+});

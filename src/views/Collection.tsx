@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { editPlaylist, moveInPlaylist, removeFromPlaylist, unsave } from "../api/library";
 import { collection, PAGE_SIZE, play } from "../api/spotify";
 import type { Collection as Data, Track } from "../api/types";
@@ -151,14 +151,16 @@ function Loaded({ first }: { first: Data }) {
 
   // The rows shown, and where each sits in the list's own order.
   const view = useMemo(() => {
-    let rows = tracks.map((t, i) => ({ t, i }));
     const q = filter.trim().toLowerCase();
+    const sorted = sort !== naturalSort && sort !== "custom";
+    if (!q && !sorted) return { tracks, positions: undefined as number[] | undefined };
+    let rows = tracks.map((t, i) => ({ t, i }));
     if (q) {
       rows = rows.filter(({ t }) =>
         [t.name, t.album?.name ?? "", ...t.artists.map((a) => a.name)].some((x) => x.toLowerCase().includes(q)),
       );
     }
-    if (sort !== naturalSort && sort !== "custom") rows = [...rows].sort((a, b) => COMPARE[sort](a.t, b.t));
+    if (sorted) rows = [...rows].sort((a, b) => COMPARE[sort](a.t, b.t));
     return { tracks: rows.map((r) => r.t), positions: rows.map((r) => r.i) };
   }, [tracks, filter, sort, naturalSort]);
 
@@ -256,14 +258,33 @@ function Loaded({ first }: { first: Data }) {
       }),
     );
   // The length shows once every song is known: an album at once, a long playlist when all of it loaded.
-  const totalMs = done ? tracks.reduce((s, t) => s + t.durationMs, 0) : 0;
+  const totalMs = useMemo(() => (done ? tracks.reduce((s, t) => s + t.durationMs, 0) : 0), [done, tracks]);
   // An album's guests: artists on its songs besides its own, at most 6.
-  const albumArtists = new Set(first.kind === "album" ? (tracks[0]?.artists ?? []).map((a) => a.uri) : []);
-  const guests =
-    first.kind === "album"
-      ? [...new Map(tracks.flatMap((t) => t.artists).filter((a) => a.uri && !albumArtists.has(a.uri)).map((a) => [a.uri, a])).values()].slice(0, 6)
-      : [];
+  const guests = useMemo(() => {
+    if (first.kind !== "album") return [];
+    const albumArtists = new Set((tracks[0]?.artists ?? []).map((a) => a.uri));
+    return [...new Map(tracks.flatMap((t) => t.artists).filter((a) => a.uri && !albumArtists.has(a.uri)).map((a) => [a.uri, a])).values()].slice(0, 6);
+  }, [first.kind, tracks]);
   const color = first.color ?? "#3a3a3a";
+
+  // Keep TrackList callbacks stable so header state changes (play/pause, shuffle, save) skip re-rendering rows.
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const removeRef = useRef(removeAt);
+  removeRef.current = removeAt;
+  const moveRef = useRef(move);
+  moveRef.current = move;
+  const handlePlay = useCallback((i: number) => {
+    const t = viewRef.current.tracks[i];
+    if (t) play.context(uri, t.uri).catch(toast);
+  }, [uri]);
+  const canRemove = first.canEditItems && !bulkLoading;
+  const canMove = first.canEditItems && !reordered && !bulkLoading;
+  const handleRemove = useCallback((rows: number[]) => {
+    const pos = viewRef.current.positions;
+    removeRef.current(pos ? rows.map((i) => pos[i]) : rows);
+  }, []);
+  const handleMove = useCallback((from: number[], to: number) => moveRef.current(from, to), []);
 
   const songs = first.total - removed;
 
@@ -376,11 +397,11 @@ function Loaded({ first }: { first: Data }) {
         showAlbum={first.kind !== "album"}
         showCover={first.kind !== "album"}
         showAdded={first.kind !== "album"}
-        onPlay={(i) => play.context(uri, view.tracks[i].uri).catch(toast)}
+        onPlay={handlePlay}
         // While the rest of the list loads, rows are not removed or moved: their places are still moving.
-        onRemove={first.canEditItems && !bulkLoading ? (rows) => removeAt(rows.map((i) => view.positions[i])) : undefined}
+        onRemove={canRemove ? handleRemove : undefined}
         // Dragging only means something in the list's own order.
-        onMove={first.canEditItems && !reordered && !bulkLoading ? move : undefined}
+        onMove={canMove ? handleMove : undefined}
         playlistName={title}
       />
       {!done && !reordered && (

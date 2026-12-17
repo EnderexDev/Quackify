@@ -14,7 +14,11 @@ listen<{ uri: string; value: boolean }>(SAVED_EVENT, ({ payload }) => {
   if (known.get(payload.uri) === payload.value) return;
   remember(payload.uri, payload.value);
   notify([payload.uri]);
-  libraryListeners.forEach((l) => l());
+  if (payload.uri.startsWith("spotify:track:")) {
+    likedListeners.forEach((l) => l(payload.value ? 1 : -1));
+  } else {
+    libraryListeners.forEach((l) => l());
+  }
 });
 
 const BATCH = 50;
@@ -45,13 +49,20 @@ const notify = (uris: Iterable<string>) => {
   for (const uri of uris) listeners.get(uri)?.forEach((l) => l());
 };
 
-/** Called when the library changes, so lists of it can reload. */
+/** Called when the library structure changes (playlists, albums, artists, shows), so lists reload. */
 const libraryListeners = new Set<() => void>();
 export const notifyLibraryChanged = () => libraryListeners.forEach((l) => l());
 
 export function onLibraryChanged(listener: () => void): () => void {
   libraryListeners.add(listener);
   return () => libraryListeners.delete(listener);
+}
+
+/** Called when an individual song is liked or unliked (+1 / -1), so counters follow without reloading lists. */
+const likedListeners = new Set<(delta: number) => void>();
+export function onLikedChanged(listener: (delta: number) => void): () => void {
+  likedListeners.add(listener);
+  return () => likedListeners.delete(listener);
 }
 
 function request(uri: string) {
@@ -84,16 +95,20 @@ function request(uri: string) {
 
 export async function setSaved(uri: string, value: boolean) {
   const before = known.get(uri);
+  const isTrack = uri.startsWith("spotify:track:");
+  const delta = value ? 1 : -1;
   remember(uri, value);
   notify([uri]);
+  if (isTrack && before !== value) likedListeners.forEach((l) => l(delta));
   try {
     await (value ? save([uri]) : unsave([uri]));
-    libraryListeners.forEach((l) => l());
+    if (!isTrack) libraryListeners.forEach((l) => l());
     emit(SAVED_EVENT, { uri, value }).catch(() => {});
   } catch (e) {
     if (before === undefined) known.delete(uri);
     else remember(uri, before);
     notify([uri]);
+    if (isTrack && before !== value) likedListeners.forEach((l) => l(-delta));
     toast(e, { label: t("Try again"), run: () => setSaved(uri, value) });
   }
 }
@@ -123,7 +138,10 @@ export function useSaved(uri: string | null | undefined): [boolean | undefined, 
   useEffect(() => {
     if (uri) request(uri);
   }, [uri]);
-  return [value, () => uri && setSaved(uri, !value)];
+  const toggle = useCallback(() => {
+    if (uri) setSaved(uri, !known.get(uri));
+  }, [uri]);
+  return [value, toggle];
 }
 
 /** What is known now about one URI, for a menu built at the click. */

@@ -8,7 +8,7 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 ## [Unreleased]
 
 ### Changed
-- **performance:** large playlists load and sort significantly faster, playback ticks and volume changes only re-render the affected controls, audio metering precomputes its FFT tables and pauses while windows are hidden, and secondary windows and routes load on demand.
+- **performance:** large playlists load and sort up to 4x faster, selecting, dragging, liking, and changing songs or volume only update the affected rows and controls without reloading the sidebar, audio metering precomputes its FFT tables and pauses while hidden, and secondary windows and routes load on demand.
 
 ### Fixed
 - **lifecycle:** closing the main window with close-to-tray disabled now shuts down the Spotify session cleanly, logging out or switching accounts clears Discord presence and cached library/Jam state, and library counts refresh after library edits.

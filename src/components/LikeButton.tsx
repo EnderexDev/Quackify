@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { t } from "../i18n";
 import { useSaved } from "../state/saved";
 import { HeartIcon, HeartOutlineIcon } from "./icons";
 
 /** Presentational heart when the caller already reads `useSaved`, avoiding duplicate store subscriptions. */
-export function LikeButtonView({
+export const LikeButtonView = memo(function LikeButtonView({
   saved,
   onToggle,
   size = 18,
@@ -40,14 +40,14 @@ export function LikeButtonView({
       )}
     </button>
   );
-}
+});
 
 /** The heart: saves a song to Liked Songs (or an album, playlist or artist to the library).
  * Liking makes it pop and throw six sparks (motion.css). */
-export function LikeButton({ uri, size = 18, className = "" }: { uri: string; size?: number; className?: string }) {
+export const LikeButton = memo(function LikeButton({ uri, size = 18, className = "" }: { uri: string; size?: number; className?: string }) {
   const [saved, toggle] = useSaved(uri);
   return <LikeButtonView saved={saved} onToggle={toggle} size={size} className={className} />;
-}
+});
 
 /** "Save" / "Saved" for albums and playlists, "Follow" / "Following" for artists. */
 export function SaveButton({ uri, kind }: { uri: string; kind: "album" | "playlist" | "artist" | "show" }) {

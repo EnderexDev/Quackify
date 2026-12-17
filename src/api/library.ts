@@ -39,7 +39,8 @@ export async function save(uris: string[]): Promise<void> {
     ...playlists.map((u) => invoke("spotify_rootlist_change", { uri: u, add: true })),
     ...(others.length ? [query("addToLibrary", { libraryItemUris: others, interactionId: null })] : []),
   ]);
-  clearCache("library:");
+  const tracksOnly = uris.length > 0 && uris.every((u) => u.startsWith("spotify:track:"));
+  clearCache(tracksOnly ? "library:counts" : "library:");
   clearCache("collection:spotify:collection");
 }
 
@@ -50,7 +51,8 @@ export async function unsave(uris: string[]): Promise<void> {
     ...playlists.map((u) => invoke("spotify_rootlist_change", { uri: u, add: false })),
     ...(others.length ? [query("removeFromLibrary", { libraryItemUris: others })] : []),
   ]);
-  clearCache("library:");
+  const tracksOnly = uris.length > 0 && uris.every((u) => u.startsWith("spotify:track:"));
+  clearCache(tracksOnly ? "library:counts" : "library:");
   clearCache("collection:spotify:collection");
 }
 

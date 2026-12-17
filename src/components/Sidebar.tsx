@@ -5,7 +5,7 @@ import { locale, t } from "../i18n";
 import { useNav, type Route } from "../state/nav";
 import { usePlayerSelect } from "../state/player";
 import { newPlaylist } from "../state/newPlaylist";
-import { onLibraryChanged } from "../state/saved";
+import { onLibraryChanged, onLikedChanged } from "../state/saved";
 import { DRAGGABLE, dragCard } from "../state/drag";
 import { peekProps } from "../state/peek";
 import { useAsync } from "../util/useAsync";
@@ -75,6 +75,16 @@ function useCounts() {
   const [version, setVersion] = useState(0);
   useEffect(() => onLibraryChanged(() => setVersion((v) => v + 1)), []);
   return useAsync(() => libraryCounts(), `library-counts:${version}`).data;
+}
+
+/** Liked Songs count: tracks +1/-1 likes locally without re-rendering or reloading the whole sidebar. */
+function LikedCount({ base }: { base: number | undefined }) {
+  const [delta, setDelta] = useState(0);
+  useEffect(() => {
+    setDelta(0);
+  }, [base]);
+  useEffect(() => onLikedChanged((d) => setDelta((n) => n + d)), []);
+  return <span className="side-cat-count">{base != null ? Math.max(0, base + delta).toLocaleString(locale()) : ""}</span>;
 }
 
 /**
@@ -302,7 +312,7 @@ function Tree({
           <HeartIcon size={14} />
         </span>
         <span className="side-cat-name">{t("Liked Songs")}</span>
-        <span className="side-cat-count">{counts ? counts.liked.toLocaleString(locale()) : ""}</span>
+        <LikedCount base={counts?.liked} />
         <span className="side-cat-toggle" />
       </div>
       {CATEGORIES.map((k) => {

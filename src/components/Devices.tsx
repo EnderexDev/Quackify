@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { usePlayerNow, usePlayerSelect, type Device } from "../state/player";
 import { CloseIcon, DeviceIcon, DevicesIcon } from "./icons";
@@ -23,7 +23,7 @@ const useHiddenFor = () =>
   );
 
 /** The Spotify Connect picker: every device on the account, click one to move playback there. */
-export function DevicePicker() {
+export const DevicePicker = memo(function DevicePicker() {
   const devices = usePlayerSelect((p) => p.devices);
   const remoteDevice = usePlayerSelect((p) => p.remoteDevice);
   const getPlayer = usePlayerNow();
@@ -89,10 +89,10 @@ export function DevicePicker() {
       )}
     </div>
   );
-}
+});
 
 /** Over the player while another device is the one playing: its name and a way to bring the music here. */
-export function RemotePill() {
+export const RemotePill = memo(function RemotePill() {
   const d = usePlayerSelect((p) => p.remoteDevice);
   const getPlayer = usePlayerNow();
   const hidden = useHiddenFor();
@@ -125,7 +125,7 @@ export function RemotePill() {
       </button>
     </div>
   );
-}
+});
 
 function kindLabel(kind: string): string {
   const k = kind.toLowerCase().replace(/_/g, " ");

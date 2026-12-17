@@ -1,6 +1,6 @@
 // The Jam button on the player: who is listening along (their faces take the icon's place), and
 // starting, sharing, ending or leaving a Jam. Friends join with the link in their own Spotify app.
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { others, startJam, stopJam, useJam, type JamMember } from "../state/jam";
 import { notify, toast } from "../state/toast";
@@ -10,7 +10,7 @@ import { JamIcon } from "./icons";
 /** The most faces shown on the button. */
 const FACES = 3;
 
-export function JamButton() {
+export const JamButton = memo(function JamButton() {
   const jam = useJam();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -94,7 +94,7 @@ export function JamButton() {
       )}
     </div>
   );
-}
+});
 
 /** A member's picture, or their initial on a colour when they have none. */
 function Face({ member, size }: { member: JamMember; size: number }) {

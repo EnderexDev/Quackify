@@ -80,15 +80,21 @@ export function useLibraryPages(query: LibraryQuery, all = false) {
   const [version, setVersion] = useState(0);
   useEffect(() => onLibraryChanged(() => setVersion((v) => v + 1)), []);
   const queryKey = JSON.stringify(query);
+  const lastQueryKey = useRef(queryKey);
 
   useEffect(() => {
     const gen = ++generation.current;
+    const queryChanged = lastQueryKey.current !== queryKey;
+    lastQueryKey.current = queryKey;
     // A new query starts empty, and no next page is asked before its first page is in.
+    // A library refresh keeps showing the current items until the replacement arrives.
     nextOffset.current = Number.POSITIVE_INFINITY;
     loadingMore.current = false;
-    setItems([]);
-    setTotal(0);
-    setLoaded(false);
+    if (queryChanged) {
+      setItems([]);
+      setTotal(0);
+      setLoaded(false);
+    }
     setError("");
     // Typing waits for a pause.
     const id = setTimeout(
