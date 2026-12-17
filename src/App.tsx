@@ -1,21 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { clearCache } from "./api/spotify";
 import { Aura } from "./components/Aura";
-import { Cinema, useCinemaAuto } from "./components/Cinema";
 import { AppLogo } from "./components/icons";
 import { FloatingScrollbar } from "./components/FloatingScrollbar";
 import { ContextMenuProvider } from "./components/ContextMenu";
 import { CreditsHost } from "./components/Credits";
 import { PeekLayer } from "./components/Peek";
 import { PlayerBar } from "./components/PlayerBar";
-import { OPEN_PALETTE_EVENT, Palette, type PaletteCommand } from "./components/Palette";
 import { QueuePanel } from "./components/Queue";
 import { NewPlaylistHost } from "./components/NewPlaylist";
 import { Rail } from "./components/Rail";
 import { Sidebar } from "./components/Sidebar";
+import { useCinemaAuto } from "./state/cinemaAuto";
+import { clearJam } from "./state/jam";
 import { newPlaylist } from "./state/newPlaylist";
+import { OPEN_PALETTE_EVENT, type PaletteCommand } from "./state/palette";
+import { clearSaved } from "./state/saved";
 import { ShortcutsDialog, useShortcuts } from "./components/Shortcuts";
 import { TopBar } from "./components/TopBar";
 import { NavProvider, useNav, type Nav } from "./state/nav";
@@ -25,19 +27,43 @@ import { setTheme } from "./state/theme";
 import { syncLang, t, useLang } from "./i18n";
 import { setCinema, toggleCinema, toggleMini, useCinema } from "./state/windows";
 import { toast, Toasts } from "./state/toast";
-import { Artist } from "./views/Artist";
-import { BrowseView, ExploreView } from "./views/Browse";
-import { CardsView } from "./views/Cards";
-import { LibraryView } from "./views/Library";
 import { Collection } from "./views/Collection";
+import { Loading } from "./views/common";
 import { Home } from "./views/Home";
-import { Search } from "./views/Search";
-import { SongView } from "./views/Song";
-import { SettingsView } from "./views/Settings";
-import { ProfileView } from "./views/Profile";
-import { EpisodeView, ShowView } from "./views/Show";
 import { WindowControls, WindowStrip } from "./components/WindowControls";
 import "./styles/index.css";
+
+// Secondary routes and on-demand overlays load when opened, keeping initial parse light.
+const Cinema = lazy(() => import("./components/Cinema").then((m) => ({ default: m.Cinema })));
+const Palette = lazy(() => import("./components/Palette").then((m) => ({ default: m.Palette })));
+const Artist = lazy(() => import("./views/Artist").then((m) => ({ default: m.Artist })));
+const BrowseView = lazy(() => import("./views/Browse").then((m) => ({ default: m.BrowseView })));
+const ExploreView = lazy(() => import("./views/Browse").then((m) => ({ default: m.ExploreView })));
+const CardsView = lazy(() => import("./views/Cards").then((m) => ({ default: m.CardsView })));
+const LibraryView = lazy(() => import("./views/Library").then((m) => ({ default: m.LibraryView })));
+const Search = lazy(() => import("./views/Search").then((m) => ({ default: m.Search })));
+const SongView = lazy(() => import("./views/Song").then((m) => ({ default: m.SongView })));
+const SettingsView = lazy(() => import("./views/Settings").then((m) => ({ default: m.SettingsView })));
+const ProfileView = lazy(() => import("./views/Profile").then((m) => ({ default: m.ProfileView })));
+const ShowView = lazy(() => import("./views/Show").then((m) => ({ default: m.ShowView })));
+const EpisodeView = lazy(() => import("./views/Show").then((m) => ({ default: m.EpisodeView })));
+
+function readStorage(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStorage(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // Storage full or unavailable.
+  }
+}
 
 type Profile = { display_name: string | null; image: string | null };
 type Status = { logged_in: boolean; username: string | null; profile?: Profile };
@@ -88,7 +114,7 @@ function App() {
     shownLanguage.current = language;
     clearCache();
   }
-  const [webPlayer, setWebPlayer] = useState(() => localStorage.getItem(WEB_PLAYER_KEY) === "1");
+  const [webPlayer, setWebPlayer] = useState(() => readStorage(WEB_PLAYER_KEY) === "1");
 
   // The last profile heard, kept in case it comes before the login's status does.
   const heard = useRef<(Profile & { username: string }) | null>(null);
@@ -122,7 +148,11 @@ function App() {
       .then((s) => {
         // Not that account anymore: nothing it kept may show.
         const shown = lastStatus();
-        if (shown && (!s.logged_in || s.username !== shown.username)) clearCache();
+        if (shown && (!s.logged_in || s.username !== shown.username)) {
+          clearCache();
+          clearSaved();
+          clearJam();
+        }
         showStatus(s);
       })
       .catch((e) => {
@@ -144,8 +174,7 @@ function App() {
   }
   if (!status.logged_in) {
     const openWebPlayer = (on: boolean) => {
-      if (on) localStorage.setItem(WEB_PLAYER_KEY, "1");
-      else localStorage.removeItem(WEB_PLAYER_KEY);
+      writeStorage(WEB_PLAYER_KEY, on ? "1" : null);
       setWebPlayer(on);
     };
     return (
@@ -164,7 +193,9 @@ function App() {
     try {
       await invoke("spotify_logout");
       clearCache();
-      localStorage.removeItem(PROFILE_KEY);
+      clearSaved();
+      clearJam();
+      writeStorage(PROFILE_KEY, null);
       setStatus({ logged_in: false, username: null });
     } catch (e) {
       toast(e);
@@ -232,11 +263,10 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
   // a "nowplaying" saved before the song page existed reads as closed.
   // The page that scrolls, for the bar drawn over it; a new page is a new element.
   const [main, setMain] = useState<HTMLElement | null>(null);
-  const [panel, setPanelState] = useState<Panel>(() => (localStorage.getItem("panel") === "queue" ? "queue" : null));
+  const [panel, setPanelState] = useState<Panel>(() => (readStorage("panel") === "queue" ? "queue" : null));
   const setPanel = (p: Panel) => {
     setPanelState(p);
-    if (p) localStorage.setItem("panel", p);
-    else localStorage.removeItem("panel");
+    writeStorage("panel", p);
   };
   const togglePanel = (p: Exclude<Panel, null>) => setPanel(panel === p ? null : p);
 
@@ -245,7 +275,7 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
   const compact = useMedia(COMPACT);
   // Ctrl B: null follows the window's width; true or false is a choice that differs from it.
   const [sideChoice, setSideChoice] = useState<boolean | null>(() => {
-    const saved = localStorage.getItem(SIDEBAR_KEY);
+    const saved = readStorage(SIDEBAR_KEY);
     return saved === null ? null : saved === "1";
   });
   const collapsed = sideChoice ?? compact;
@@ -253,8 +283,7 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
     const next = !collapsed;
     const choice = next === compact ? null : next;
     setSideChoice(choice);
-    if (choice === null) localStorage.removeItem(SIDEBAR_KEY);
-    else localStorage.setItem(SIDEBAR_KEY, choice ? "1" : "0");
+    writeStorage(SIDEBAR_KEY, choice === null ? null : choice ? "1" : "0");
   };
 
   // The palette starts from the search shown, if any.
@@ -310,24 +339,31 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
     return () => window.removeEventListener("keydown", onKey);
   }, [overlay, palette]);
 
-  const commands: PaletteCommand[] = [
-    { label: t("Home"), keys: "Alt Shift H", run: () => nav.go({ page: "home" }) },
-    { label: t("Explore"), run: () => nav.go({ page: "explore" }) },
-    { label: t("Your Library"), run: () => nav.go({ page: "library", filter: "Playlists" }) },
-    { label: t("Settings"), keys: "Ctrl P", run: () => nav.go({ page: "settings" }) },
-    { label: t("Your profile"), run: () => nav.go({ page: "user", uri: "me" }) },
-    { label: t("Queue"), keys: "Alt Shift Q", run: () => togglePanel("queue") },
-    { label: t("New playlist"), keys: "Ctrl N", run: () => newPlaylist() },
-    { label: collapsed ? t("Expand Your Library") : t("Collapse Your Library"), keys: "Ctrl B", run: toggleSidebar },
-    { label: t("Mini player"), keys: "Ctrl M", run: toggleMini },
-    { label: t("Cinema mode"), keys: "F11", run: toggleCinema },
-    { label: t("Theme: System"), run: () => setTheme("system") },
-    { label: t("Theme: Dark"), run: () => setTheme("dark") },
-    { label: t("Theme: Light"), run: () => setTheme("light") },
-    { label: t("Keyboard shortcuts"), keys: "Ctrl /", run: shortcuts.openList },
-  ];
+  const commands: PaletteCommand[] = useMemo(
+    () =>
+      palette === null
+        ? []
+        : [
+            { label: t("Home"), keys: "Alt Shift H", run: () => nav.go({ page: "home" }) },
+            { label: t("Explore"), run: () => nav.go({ page: "explore" }) },
+            { label: t("Your Library"), run: () => nav.go({ page: "library", filter: "Playlists" }) },
+            { label: t("Settings"), keys: "Ctrl P", run: () => nav.go({ page: "settings" }) },
+            { label: t("Your profile"), run: () => nav.go({ page: "user", uri: "me" }) },
+            { label: t("Queue"), keys: "Alt Shift Q", run: () => togglePanel("queue") },
+            { label: t("New playlist"), keys: "Ctrl N", run: () => newPlaylist() },
+            { label: collapsed ? t("Expand Your Library") : t("Collapse Your Library"), keys: "Ctrl B", run: toggleSidebar },
+            { label: t("Mini player"), keys: "Ctrl M", run: toggleMini },
+            { label: t("Cinema mode"), keys: "F11", run: toggleCinema },
+            { label: t("Theme: System"), run: () => setTheme("system") },
+            { label: t("Theme: Dark"), run: () => setTheme("dark") },
+            { label: t("Theme: Light"), run: () => setTheme("light") },
+            { label: t("Keyboard shortcuts"), keys: "Ctrl /", run: shortcuts.openList },
+          ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [palette !== null, nav, collapsed, compact, panel, shortcuts.openList],
+  );
 
-  const key = JSON.stringify(route);
+  const key = routeKey;
   return (
     <>
       <Aura />
@@ -339,19 +375,21 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
         {!collapsed && <Sidebar />}
         {/* No panel of its own: the page sits on the aura, each of its blocks a floating card. */}
         <main ref={setMain} className="main" key={route.page === "search" ? "search" : key}>
-          {route.page === "home" && <Home name={name} />}
-          {route.page === "explore" && <ExploreView />}
-          {route.page === "search" && <Search term={route.term} tab={route.tab} />}
-          {route.page === "collection" && <Collection uri={route.uri} />}
-          {route.page === "artist" && <Artist uri={route.uri} />}
-          {route.page === "song" && <SongView />}
-          {route.page === "settings" && <SettingsView account={{ name, image, onLogout }} />}
-          {route.page === "user" && <ProfileView uri={route.uri} />}
-          {route.page === "show" && <ShowView uri={route.uri} />}
-          {route.page === "episode" && <EpisodeView uri={route.uri} />}
-          {route.page === "browse" && <BrowseView uri={route.uri} />}
-          {route.page === "cards" && <CardsView source={route.source} uri={route.uri} title={route.title} from={route.from} />}
-          {route.page === "library" && <LibraryView filter={route.filter} folder={route.folder} title={route.title} />}
+          <Suspense fallback={<Loading />}>
+            {route.page === "home" && <Home name={name} />}
+            {route.page === "explore" && <ExploreView />}
+            {route.page === "search" && <Search term={route.term} tab={route.tab} />}
+            {route.page === "collection" && <Collection uri={route.uri} />}
+            {route.page === "artist" && <Artist uri={route.uri} />}
+            {route.page === "song" && <SongView />}
+            {route.page === "settings" && <SettingsView account={{ name, image, onLogout }} />}
+            {route.page === "user" && <ProfileView uri={route.uri} />}
+            {route.page === "show" && <ShowView uri={route.uri} />}
+            {route.page === "episode" && <EpisodeView uri={route.uri} />}
+            {route.page === "browse" && <BrowseView uri={route.uri} />}
+            {route.page === "cards" && <CardsView source={route.source} uri={route.uri} title={route.title} from={route.from} />}
+            {route.page === "library" && <LibraryView filter={route.filter} folder={route.folder} title={route.title} />}
+          </Suspense>
         </main>
         <FloatingScrollbar target={main} />
         {!online && (
@@ -367,14 +405,20 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
         {shortcuts.listOpen && <ShortcutsDialog onClose={shortcuts.closeList} />}
       </div>
       {cinema && (
-        <Cinema
-          onQueue={() => {
-            setCinema(false);
-            setPanel("queue");
-          }}
-        />
+        <Suspense fallback={null}>
+          <Cinema
+            onQueue={() => {
+              setCinema(false);
+              setPanel("queue");
+            }}
+          />
+        </Suspense>
       )}
-      {palette !== null && <Palette key="palette" initialTerm={palette} onClose={() => setPalette(null)} commands={commands} />}
+      {palette !== null && (
+        <Suspense fallback={null}>
+          <Palette key="palette" initialTerm={palette} onClose={() => setPalette(null)} commands={commands} />
+        </Suspense>
+      )}
     </>
   );
 }

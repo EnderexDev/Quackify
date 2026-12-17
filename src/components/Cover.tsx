@@ -49,7 +49,7 @@ export function Cover({
       </div>
     );
   } else {
-    art = <img className={cls} src={src} alt="" loading="lazy" draggable={false} onError={() => setFailed(src)} />;
+    art = <img className={cls} src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(src)} />;
   }
   if (!wrap) return art;
   return (

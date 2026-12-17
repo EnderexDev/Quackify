@@ -31,7 +31,14 @@ function CreditsDialog({ uri, onClose }: { uri: string; onClose: () => void }) {
   const [data, setData] = useState<Credits | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
-    loadCredits(uri).then(setData, (e) => setError(String(e)));
+    let alive = true;
+    loadCredits(uri).then(
+      (d) => alive && setData(d),
+      (e) => alive && setError(String(e)),
+    );
+    return () => {
+      alive = false;
+    };
   }, [uri]);
 
   return (

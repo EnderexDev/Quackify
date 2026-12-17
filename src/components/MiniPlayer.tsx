@@ -12,23 +12,66 @@ import { play } from "../api/spotify";
 import { activeLine, useLyrics } from "../state/lyrics";
 import { useProgressMode } from "../state/meter";
 import { t } from "../i18n";
-import { usePlayer } from "../state/player";
+import { usePlayerNow, usePlayerSelect } from "../state/player";
 import { toast } from "../state/toast";
 import { coverColors, type CoverColors } from "../util/coverColors";
 import { Cover } from "./Cover";
 import { AppLogo, CloseIcon, MicIcon, NextIcon, PauseIcon, PinIcon, PlayIcon, PrevIcon } from "./icons";
 import { LikeButton } from "./LikeButton";
-import { LyricLine } from "./PlayerBar";
+import { LyricLine } from "./LyricLine";
 import { ProgressBar } from "./ProgressBar";
 
 /** Before anything plays: the aura's quiet violet and amber. */
 const IDLE: CoverColors = { base: "hsl(258 45% 26%)", glow: "hsl(24 55% 40%)" };
 
-export function MiniPlayer() {
-  const p = usePlayer();
-  const song = p.track;
+function MiniProgress() {
+  const song = usePlayerSelect((p) => p.track);
+  const playing = usePlayerSelect((p) => p.playing);
+  const hasRemote = usePlayerSelect((p) => !!p.remoteDevice);
+  const getPlayer = usePlayerNow();
   const mode = useProgressMode();
   const [, tick] = useState(0);
+
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const sync = () => {
+      if (id) {
+        window.clearInterval(id);
+        id = 0;
+      }
+      if (document.visibilityState === "visible") {
+        tick((n) => n + 1);
+        id = window.setInterval(() => tick((n) => n + 1), 250);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (id) window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [playing]);
+
+  const p = getPlayer();
+  const duration = song?.duration_ms ?? 0;
+  return (
+    <ProgressBar
+      uri={song?.uri ?? null}
+      duration={duration}
+      position={p.position}
+      playing={playing}
+      mode={hasRemote ? "simple" : mode}
+      disabled={!song || !duration}
+      onSeek={p.seek}
+    />
+  );
+}
+
+export function MiniPlayer() {
+  const song = usePlayerSelect((p) => p.track);
+  const playing = usePlayerSelect((p) => p.playing);
+  const getPlayer = usePlayerNow();
   const [onTop, setOnTop] = useState(true);
   /** null until the saved mode is read: the window already has that mode's height. */
   const [lyricsOn, setLyricsOn] = useState<boolean | null>(null);
@@ -76,13 +119,6 @@ export function MiniPlayer() {
     });
   }, [tall, lyricsOn]);
 
-  // Re-render a few times a second while playing, so the bar and the sung line move.
-  useEffect(() => {
-    if (!p.playing) return;
-    const id = setInterval(() => tick((n) => n + 1), 250);
-    return () => clearInterval(id);
-  }, [p.playing]);
-
   // Pressing anywhere but a control moves the window.
   const onDown = (e: React.MouseEvent) => {
     if (e.button !== 0 || (e.target as Element).closest("button, a, input, .progress, .mini-line")) return;
@@ -113,12 +149,11 @@ export function MiniPlayer() {
   };
 
   const isTrack = !!song?.uri.startsWith("spotify:track:");
-  const duration = song?.duration_ms ?? 0;
   const style = { "--aura": colors.base, "--aura-2": colors.glow } as React.CSSProperties;
 
   return (
     <div
-      className={`mini ${song && !p.playing ? "paused" : ""} ${song ? "" : "idle"} ${tall ? "with-lyrics" : ""}`}
+      className={`mini ${song && !playing ? "paused" : ""} ${song ? "" : "idle"} ${tall ? "with-lyrics" : ""}`}
       style={style}
       onMouseDown={onDown}
     >
@@ -164,23 +199,15 @@ export function MiniPlayer() {
 
       {tall && <MiniLyrics uri={song?.uri ?? null} />}
 
-      <ProgressBar
-        uri={song?.uri ?? null}
-        duration={duration}
-        position={p.position}
-        playing={p.playing}
-        mode={p.remoteDevice ? "simple" : mode}
-        disabled={!song || !duration}
-        onSeek={p.seek}
-      />
+      <MiniProgress />
 
       <div className="mini-buttons">
         {isTrack ? <LikeButton uri={song!.uri} size={18} /> : <span className="mini-space" />}
         <button className="icon-btn" onClick={() => play.previous().catch(toast)} disabled={!song} aria-label={t("Previous")}>
           <PrevIcon size={18} />
         </button>
-        <button className="mini-play" onClick={p.toggle} disabled={!song} aria-label={p.playing ? t("Pause") : t("Play")}>
-          {p.playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+        <button className="mini-play" onClick={() => getPlayer().toggle()} disabled={!song} aria-label={playing ? t("Pause") : t("Play")}>
+          {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
         </button>
         <button className="icon-btn" onClick={() => play.next().catch(toast)} disabled={!song} aria-label={t("Next")}>
           <NextIcon size={18} />
@@ -203,14 +230,38 @@ export function MiniPlayer() {
  * middle, sliding up as the song goes; a click on a line jumps there. Unsynced lyrics scroll by
  * hand; the other states say why there is nothing to follow. */
 function MiniLyrics({ uri }: { uri: string | null }) {
-  const p = usePlayer();
+  const playing = usePlayerSelect((p) => p.playing);
+  const getPlayer = usePlayerNow();
   const state = useLyrics(uri);
   const box = useRef<HTMLDivElement>(null);
   const lines = useRef<(HTMLDivElement | null)[]>([]);
   const [offset, setOffset] = useState(0);
+  const [, tick] = useState(0);
   const l = state.status === "ready" ? state.lyrics : null;
   const synced = !!l?.synced;
-  const active = activeLine(l, p.position());
+
+  useEffect(() => {
+    if (!playing || !synced) return;
+    let id = 0;
+    const sync = () => {
+      if (id) {
+        window.clearInterval(id);
+        id = 0;
+      }
+      if (document.visibilityState === "visible") {
+        tick((n) => n + 1);
+        id = window.setInterval(() => tick((n) => n + 1), 250);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (id) window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [playing, synced]);
+
+  const active = activeLine(l, getPlayer().position());
 
   // The sung line's middle on the box's middle (the first line's, before it starts).
   useLayoutEffect(() => {
@@ -248,7 +299,7 @@ function MiniLyrics({ uri }: { uri: string | null }) {
               lines.current[i] = el;
             }}
             className={`mini-line ${i === active ? "active" : i < active ? "past" : ""}`}
-            onClick={synced ? () => p.seek(line.start_ms) : undefined}
+            onClick={synced ? () => getPlayer().seek(line.start_ms) : undefined}
           >
             {line.words || "♪"}
           </div>

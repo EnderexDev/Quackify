@@ -8,7 +8,7 @@
 // The Simple bar keeps librespot's rodio output untouched: this one only runs in Wave and Live.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ use librespot_playback::decoder::AudioPacket;
 use librespot_playback::mixer::VolumeGetter;
 use librespot_playback::{NUM_CHANNELS, SAMPLE_RATE};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 /// Frequency bands, low to high: enough for the Live bars to differ from their neighbours.
 pub const BANDS: usize = 32;
@@ -48,27 +48,90 @@ pub struct Frame {
     pub bands: [f32; BANDS],
 }
 
+/// Precomputed Hann window, bit-reversal table, radix-2 FFT twiddle factors, and band bin ranges.
+/// Built once instead of running ~340k trig calls and 3 heap allocations every second.
+struct FftTables {
+    hann: [f32; FFT],
+    bitrev: [usize; FFT],
+    /// Flat twiddle factors for stages half = 1, 2, 4, ..., FFT/2: offset for `half` is `half - 1`.
+    twiddles: Vec<(f32, f32)>,
+    bands: [(usize, usize); BANDS],
+}
+
+fn tables() -> &'static FftTables {
+    static TABLES: OnceLock<FftTables> = OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut hann = [0.0f32; FFT];
+        for (i, slot) in hann.iter_mut().enumerate() {
+            *slot = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FFT as f32).cos();
+        }
+        let mut bitrev = [0usize; FFT];
+        let mut j = 0usize;
+        for slot in bitrev.iter_mut() {
+            *slot = j;
+            let mut bit = FFT >> 1;
+            while j & bit != 0 {
+                j ^= bit;
+                bit >>= 1;
+            }
+            j |= bit;
+        }
+        let mut twiddles = Vec::with_capacity(FFT - 1);
+        let mut len = 2;
+        while len <= FFT {
+            let ang = -2.0 * std::f32::consts::PI / len as f32;
+            for k in 0..len / 2 {
+                twiddles.push((ang * k as f32).sin_cos());
+            }
+            len <<= 1;
+        }
+        let bin_hz = SAMPLE_RATE as f32 / FFT as f32;
+        let mut bands = [(0usize, 0usize); BANDS];
+        for (b, slot) in bands.iter_mut().enumerate() {
+            let lo = LOW_HZ * (HIGH_HZ / LOW_HZ).powf(b as f32 / BANDS as f32);
+            let hi = LOW_HZ * (HIGH_HZ / LOW_HZ).powf((b + 1) as f32 / BANDS as f32);
+            let a = (lo / bin_hz) as usize;
+            let z = ((hi / bin_hz) as usize).max(a + 1).min(FFT / 2);
+            *slot = (a, z);
+        }
+        FftTables { hann, bitrev, twiddles, bands }
+    })
+}
+
+/// Reusable scratch buffers for zero-allocation frame computation.
+struct MeterScratch {
+    ordered: [f32; FFT],
+    re: [f32; FFT],
+    im: [f32; FFT],
+}
+
+impl MeterScratch {
+    fn new() -> Self {
+        Self { ordered: [0.0; FFT], re: [0.0; FFT], im: [0.0; FFT] }
+    }
+}
+
 /// The last FFT mono samples played, and the spectrum of them.
 #[derive(Clone)]
 pub struct Meter {
-    ring: Vec<f32>,
+    ring: [f32; FFT],
     at: usize,
 }
 
 impl Meter {
     pub fn new() -> Self {
-        Self { ring: vec![0.0; FFT], at: 0 }
+        Self { ring: [0.0; FFT], at: 0 }
     }
 
     fn push(&mut self, mono: f32) {
         self.ring[self.at] = mono;
-        self.at = (self.at + 1) % FFT;
+        self.at = (self.at + 1) & (FFT - 1);
     }
 
     /// Takes interleaved stereo samples already scaled by `volume` and measures them.
     #[cfg(test)]
     pub fn feed(&mut self, samples: &[f64], volume: f64) -> Frame {
-        for pair in samples.chunks_exact(NUM_CHANNELS as usize) {
+        for pair in samples.as_chunks::<{ NUM_CHANNELS as usize }>().0 {
             self.push(((pair[0] + pair[1]) * 0.5) as f32);
         }
         let n = samples.len() / NUM_CHANNELS as usize;
@@ -77,67 +140,83 @@ impl Meter {
 
     /// The levels of the last `recent` samples and the spectrum of the last FFT, with `volume`
     /// (what the player scaled them by) taken back out.
+    #[cfg(test)]
     pub fn frame(&self, volume: f64, recent: usize) -> Frame {
+        let mut scratch = MeterScratch::new();
+        self.frame_into(volume, recent, &mut scratch)
+    }
+
+    fn frame_into(&self, volume: f64, recent: usize, scratch: &mut MeterScratch) -> Frame {
         let undo = if volume > 0.001 { (1.0 / volume) as f32 } else { 0.0 };
-        let ordered: Vec<f32> = (0..FFT).map(|i| self.ring[(self.at + i) % FFT] * undo).collect();
-        let tail = &ordered[FFT - recent.min(FFT)..];
-        let peak = tail.iter().fold(0f32, |m, s| m.max(s.abs()));
-        let rms = (tail.iter().map(|s| (*s as f64) * (*s as f64)).sum::<f64>() / tail.len().max(1) as f64).sqrt() as f32;
-        Frame { peak, rms, bands: spectrum(&ordered) }
+        let split = FFT - self.at;
+        for (dst, src) in scratch.ordered[..split].iter_mut().zip(&self.ring[self.at..]) {
+            *dst = *src * undo;
+        }
+        for (dst, src) in scratch.ordered[split..].iter_mut().zip(&self.ring[..self.at]) {
+            *dst = *src * undo;
+        }
+        let tail = &scratch.ordered[FFT - recent.min(FFT)..];
+        let mut peak = 0.0f32;
+        let mut sum_sq = 0.0f64;
+        for &s in tail {
+            peak = peak.max(s.abs());
+            sum_sq += f64::from(s) * f64::from(s);
+        }
+        let rms = (sum_sq / tail.len().max(1) as f64).sqrt() as f32;
+        Frame { peak, rms, bands: spectrum_into(scratch) }
     }
 }
 
-fn spectrum(ordered: &[f32]) -> [f32; BANDS] {
-    let window = |i: usize| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / FFT as f32).cos();
-    let mut re: Vec<f32> = ordered.iter().enumerate().map(|(i, s)| s * window(i)).collect();
-    let mut im = vec![0f32; FFT];
-    fft(&mut re, &mut im);
-    let bin_hz = SAMPLE_RATE as f32 / FFT as f32;
+fn spectrum_into(scratch: &mut MeterScratch) -> [f32; BANDS] {
+    let t = tables();
+    // Apply Hann window and bit-reversal permutation in a single pass.
+    for (i, &j) in t.bitrev.iter().enumerate() {
+        scratch.re[j] = scratch.ordered[i] * t.hann[i];
+    }
+    scratch.im.fill(0.0);
+    fft_precomputed(&mut scratch.re, &mut scratch.im, &t.twiddles);
     let mut out = [0f32; BANDS];
-    for (b, slot) in out.iter_mut().enumerate() {
-        let lo = LOW_HZ * (HIGH_HZ / LOW_HZ).powf(b as f32 / BANDS as f32);
-        let hi = LOW_HZ * (HIGH_HZ / LOW_HZ).powf((b + 1) as f32 / BANDS as f32);
-        let (a, z) = ((lo / bin_hz) as usize, ((hi / bin_hz) as usize).max((lo / bin_hz) as usize + 1));
-        let mag = (a..z.min(FFT / 2)).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt()).fold(0f32, f32::max);
+    let scale = FFT as f32 / 4.0;
+    for (&(a, z), slot) in t.bands.iter().zip(out.iter_mut()) {
+        let mut max_sq = 0.0f32;
+        for k in a..z {
+            let sq = scratch.re[k] * scratch.re[k] + scratch.im[k] * scratch.im[k];
+            if sq > max_sq {
+                max_sq = sq;
+            }
+        }
         // A full-scale sine under a Hann window peaks at FFT / 4.
-        let db = 20.0 * (mag / (FFT as f32 / 4.0)).max(1e-6).log10();
+        let db = 20.0 * (max_sq.sqrt() / scale).max(1e-6).log10();
         *slot = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     }
     out
 }
 
-/// In-place iterative radix-2 FFT; `re.len()` must be a power of two.
-fn fft(re: &mut [f32], im: &mut [f32]) {
-    let n = re.len();
-    let mut j = 0;
-    for i in 1..n {
-        let mut bit = n >> 1;
-        while j & bit != 0 {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j |= bit;
-        if i < j {
-            re.swap(i, j);
-            im.swap(i, j);
-        }
-    }
-    let mut len = 2;
-    while len <= n {
-        let ang = -2.0 * std::f32::consts::PI / len as f32;
-        for start in (0..n).step_by(len) {
-            for k in 0..len / 2 {
-                let (s, c) = (ang * k as f32).sin_cos();
-                let (a, b) = (start + k, start + k + len / 2);
-                let tr = re[b] * c - im[b] * s;
-                let ti = re[b] * s + im[b] * c;
-                re[b] = re[a] - tr;
-                im[b] = im[a] - ti;
-                re[a] += tr;
-                im[a] += ti;
+/// In-place iterative radix-2 FFT using precomputed twiddle factors; input is already bit-reversed.
+fn fft_precomputed(re: &mut [f32; FFT], im: &mut [f32; FFT], twiddles: &[(f32, f32)]) {
+    let mut half = 1usize;
+    while half < FFT {
+        let len = half << 1;
+        let tw = &twiddles[half - 1..half - 1 + half];
+        let mut start = 0;
+        while start < FFT {
+            for (k, &(s, c)) in tw.iter().enumerate() {
+                let a = start + k;
+                let b = a + half;
+                let rb = re[b];
+                let ib = im[b];
+                let tr = rb * c - ib * s;
+                let ti = rb * s + ib * c;
+                let ra = re[a];
+                let ia = im[a];
+                re[b] = ra - tr;
+                im[b] = ia - ti;
+                re[a] = ra + tr;
+                im[a] = ia + ti;
             }
+            start += len;
         }
-        len <<= 1;
+        half = len;
     }
 }
 
@@ -278,32 +357,48 @@ fn pop_frame(s: &mut Shared) {
     s.played += 1;
 }
 
-/// Reads the meter 30 times a second while sound plays and sends it to the window; one silent
-/// frame when it stops, so the bars fall.
+/// Whether at least one window that renders the progress bar / aura is currently visible.
+fn meter_visible(app: &AppHandle) -> bool {
+    let main_up = app
+        .get_window("main")
+        .is_some_and(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
+    if main_up {
+        return true;
+    }
+    app.get_webview_window(crate::mini::LABEL).is_some_and(|w| w.is_visible().unwrap_or(false))
+}
+
+/// Reads the meter 30 times a second while sound plays and a window is visible, sending levels to
+/// the UI; one silent frame when sound stops so the bars fall.
 fn spawn_reader(app: AppHandle, shared: Arc<Mutex<Shared>>, alive: Arc<AtomicBool>, volume: Box<dyn VolumeGetter + Send>) {
     thread::spawn(move || {
         let mut was_running = false;
         let mut logged = Instant::now();
+        let mut scratch = MeterScratch::new();
+        let mut snap = Meter::new();
         while alive.load(Ordering::Relaxed) {
             thread::sleep(FRAME_EVERY);
-            let (snapshot, running, underruns) = {
+            let visible = meter_visible(&app);
+            let (has_snap, running, underruns) = {
                 let Ok(mut s) = shared.lock() else { return };
                 let u = std::mem::take(&mut s.underruns);
-                (s.running.then(|| s.meter.clone()), s.running, u)
+                let copy = s.running && visible;
+                if copy {
+                    snap.ring.copy_from_slice(&s.meter.ring);
+                    snap.at = s.meter.at;
+                }
+                (copy, s.running, u)
             };
             if underruns > 0 && logged.elapsed() >= Duration::from_secs(1) {
                 // Frames the device asked for while the queue was empty: a gap you can hear.
                 log::warn!("[output] underrun: {underruns} frames of silence");
                 logged = Instant::now();
             }
-            match snapshot {
-                Some(m) => {
-                    let _ = app.emit("audio-meter", m.frame(volume.attenuation_factor(), RECENT));
-                }
-                None if was_running => {
-                    let _ = app.emit("audio-meter", Frame::default());
-                }
-                None => {}
+            if has_snap {
+                let frame = snap.frame_into(volume.attenuation_factor(), RECENT, &mut scratch);
+                let _ = app.emit("audio-meter", frame);
+            } else if !running && was_running && visible {
+                let _ = app.emit("audio-meter", Frame::default());
             }
             was_running = running;
         }
@@ -503,7 +598,7 @@ mod tests {
     fn a_failed_device_refuses_sound_instead_of_waiting() {
         let mut s = shared();
         assert_eq!(try_queue(&mut s, &[0.1, 0.1]), Ok(true));
-        s.queue.extend(std::iter::repeat(0.0).take(QUEUE_MAX));
+        s.queue.extend(std::iter::repeat_n(0.0, QUEUE_MAX));
         assert_eq!(try_queue(&mut s, &[0.1, 0.1]), Ok(false), "full: wait");
         s.failed = Some("device unplugged".into());
         assert!(try_queue(&mut s, &[0.1, 0.1]).is_err(), "failed: give up");

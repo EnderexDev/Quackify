@@ -26,7 +26,9 @@ export function FloatingScrollbar({ target }: { target: HTMLElement | null }) {
     setDragging(false);
     if (!target) return;
     let timer = 0;
+    let raf = 0;
     const place = () => {
+      raf = 0;
       const { scrollTop, scrollHeight, clientHeight } = target;
       const range = scrollHeight - clientHeight;
       setFits(range <= 1);
@@ -39,15 +41,18 @@ export function FloatingScrollbar({ target }: { target: HTMLElement | null }) {
       t.style.height = `${h}px`;
       t.style.transform = `translateY(${((room - h) * scrollTop) / range}px)`;
     };
+    const schedulePlace = () => {
+      if (!raf) raf = requestAnimationFrame(place);
+    };
     const onScroll = () => {
-      place();
+      schedulePlace();
       setActive(true);
       clearTimeout(timer);
       timer = window.setTimeout(() => setActive(false), LINGER_MS);
     };
     // The page grows as rows load and shrinks as it changes, without a scroll event.
     placeRef.current = place;
-    const sizes = new ResizeObserver(place);
+    const sizes = new ResizeObserver(schedulePlace);
     sizes.observe(target);
     for (const c of target.children) sizes.observe(c);
     const children = new MutationObserver((changes) => {
@@ -56,13 +61,14 @@ export function FloatingScrollbar({ target }: { target: HTMLElement | null }) {
         m.addedNodes.forEach((n) => n instanceof Element && sizes.observe(n));
       }
       // A child removed changes the page's height without resizing anything still observed.
-      place();
+      schedulePlace();
     });
     children.observe(target, { childList: true });
     target.addEventListener("scroll", onScroll, { passive: true });
     place();
     return () => {
       clearTimeout(timer);
+      if (raf) cancelAnimationFrame(raf);
       sizes.disconnect();
       children.disconnect();
       target.removeEventListener("scroll", onScroll);

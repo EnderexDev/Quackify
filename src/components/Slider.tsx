@@ -23,11 +23,13 @@ export function Slider({
   const [drag, setDrag] = useState<number | null>(null);
 
   const at = (clientX: number) => {
-    const r = bar.current!.getBoundingClientRect();
+    const r = bar.current?.getBoundingClientRect();
+    if (!r || r.width <= 0) return Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
     return Math.min(1, Math.max(0, (clientX - r.left) / r.width));
   };
 
-  const shown = Math.min(1, Math.max(0, drag ?? value));
+  const raw = drag ?? value;
+  const shown = Number.isFinite(raw) ? Math.min(1, Math.max(0, raw)) : 0;
 
   return (
     <div
@@ -35,7 +37,7 @@ export function Slider({
       className={`slider ${disabled ? "disabled" : ""} ${drag !== null ? "dragging" : ""} ${className}`}
       onWheel={onWheel}
       onPointerDown={(e) => {
-        if (disabled) return;
+        if (disabled || e.button !== 0) return;
         e.currentTarget.setPointerCapture(e.pointerId);
         const v = at(e.clientX);
         setDrag(v);
@@ -53,6 +55,7 @@ export function Slider({
         setDrag(null);
         onCommit(v);
       }}
+      onPointerCancel={() => setDrag(null)}
     >
       <div className="slider-track">
         <div className="slider-fill" style={{ width: `${shown * 100}%` }} />

@@ -16,7 +16,7 @@ import { openPlaylistPicker, trackMenu } from "../components/menus";
 import { activeLine, useLyrics } from "../state/lyrics";
 import { lyricsSize, type LyricsSize } from "../state/prefs";
 import { useNav } from "../state/nav";
-import { usePlayer, type NowPlaying } from "../state/player";
+import { usePlayerNow, usePlayerSelect, type NowPlaying } from "../state/player";
 import { useSaved } from "../state/saved";
 import { formatCount, formatDuration } from "../util/format";
 
@@ -30,8 +30,7 @@ const SIZES: { id: LyricsSize; label: string }[] = [
 ];
 
 export function SongView() {
-  const p = usePlayer();
-  const track = p.track;
+  const track = usePlayerSelect((p) => p.track);
   if (!track)
     return (
       <div className="song-page empty">
@@ -192,7 +191,8 @@ function ArtistCard({ uri, name }: { uri: string; name: string }) {
 }
 
 function SongLyrics({ uri }: { uri: string }) {
-  const p = usePlayer();
+  const playing = usePlayerSelect((p) => p.playing);
+  const getPlayer = usePlayerNow();
   const state = useLyrics(uri);
   const size = lyricsSize.use();
   const setSize = lyricsSize.set;
@@ -201,15 +201,32 @@ function SongLyrics({ uri }: { uri: string }) {
   const scrolledAt = useRef(0);
   const dragging = useRef(false);
 
-  // Re-render a few times a second while playing, so the sung line moves.
-  useEffect(() => {
-    if (!p.playing) return;
-    const id = setInterval(() => tick((n) => n + 1), 200);
-    return () => clearInterval(id);
-  }, [p.playing]);
-
   const l = state.status === "ready" ? state.lyrics : null;
-  const active = activeLine(l, p.position());
+  const synced = !!l?.synced;
+
+  // Re-render a few times a second while playing synced lyrics and visible, so the sung line moves.
+  useEffect(() => {
+    if (!playing || !synced) return;
+    let id = 0;
+    const sync = () => {
+      if (id) {
+        window.clearInterval(id);
+        id = 0;
+      }
+      if (document.visibilityState === "visible") {
+        tick((n) => n + 1);
+        id = window.setInterval(() => tick((n) => n + 1), 200);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (id) window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [playing, synced]);
+
+  const active = activeLine(l, getPlayer().position());
 
   // Scrolling by hand (wheel, touch, the scrollbar, scroll keys) pauses following the song.
   // Only user input counts: the scroll events of following the song itself would too.
@@ -305,7 +322,7 @@ function SongLyrics({ uri }: { uri: string }) {
                     lines.current[i] = el;
                   }}
                   className={`lyrics-line ${i === active ? "active" : i < active ? "past" : ""}`}
-                  onClick={() => l.synced && p.seek(line.start_ms)}
+                  onClick={() => l.synced && getPlayer().seek(line.start_ms)}
                 >
                   {line.words || "♪"}
                 </div>

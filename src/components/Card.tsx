@@ -32,11 +32,11 @@ export function Card({
 }) {
   const nav = useNav();
   const getPlayer = usePlayerNow();
-  const trackUri = usePlayerSelect((p) => p.track?.uri ?? null);
-  const playingContext = usePlayerSelect((p) => p.contextUri);
-  const playing = usePlayerSelect((p) => p.playing);
   const isTrack = card.kind === "track" || card.kind === "episode";
-  const isCurrent = isTrack ? trackUri === card.uri : playingContext === card.uri;
+  const isCurrent = usePlayerSelect((p) => (isTrack ? p.track?.uri === card.uri : p.contextUri === card.uri));
+  const isPlaying = usePlayerSelect((p) =>
+    (isTrack ? p.track?.uri === card.uri : p.contextUri === card.uri) && p.playing,
+  );
   const openMenu = useContextMenu();
   // A card can be dragged to the queue or onto a playlist, as a whole (not a removable one).
   const canDrag = DRAGGABLE.has(card.kind) && !onRemove;
@@ -73,7 +73,7 @@ export function Card({
             <PinIcon size={13} />
           </span>
         )}
-        {card.kind !== "folder" && <PlayButton className="card-play" playing={isCurrent && playing} onClick={onPlay} />}
+        {card.kind !== "folder" && <PlayButton className="card-play" playing={isPlaying} onClick={onPlay} />}
         {onRemove && (
           <button
             className="card-remove"
@@ -147,7 +147,11 @@ export function ShelfRow({
   useEffect(() => {
     const el = row.current;
     if (!el) return;
-    const update = () => setEnds({ start: el.scrollLeft <= 1, end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 });
+    const update = () => {
+      const start = el.scrollLeft <= 1;
+      const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+      setEnds((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+    };
     update();
     el.addEventListener("scroll", update, { passive: true });
     const sizes = new ResizeObserver(update);

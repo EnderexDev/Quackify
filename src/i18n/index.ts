@@ -16,8 +16,12 @@ const files = import.meta.glob<{ default: Record<string, string> }>("./pt/*.ts",
 const pt: Record<string, string> = Object.assign({}, ...Object.values(files).map((f) => f.default));
 
 const read = (): Lang => {
-  const saved = localStorage.getItem(KEY) as Lang | null;
-  return saved && LANGS.includes(saved) ? saved : "system";
+  try {
+    const saved = localStorage.getItem(KEY) as Lang | null;
+    return saved && LANGS.includes(saved) ? saved : "system";
+  } catch {
+    return "system";
+  }
 };
 
 let choice = read();
@@ -48,8 +52,12 @@ window.addEventListener("storage", (e) => {
 /** Saves the choice; the Rust side (tray menu, the browser page after login) follows it too. */
 export function setLang(l: Lang) {
   choice = l;
-  if (l === "system") localStorage.removeItem(KEY);
-  else localStorage.setItem(KEY, l);
+  try {
+    if (l === "system") localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, l);
+  } catch {
+    // Storage full or unavailable.
+  }
   apply();
   invoke("settings_set_language", { language: lang() }).catch(() => {});
 }

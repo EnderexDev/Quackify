@@ -2,7 +2,7 @@
 // loads the same page as the main window, which draws the menu (TrayMenu.tsx) when its label is
 // "tray". Made hidden at start, so a right click shows it at once; it hides when it loses focus,
 // like a native menu.
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -27,6 +27,8 @@ static SIZE: Mutex<(f64, f64)> = Mutex::new((WIDTH, HEIGHT));
 /// The right button went down on the icon while the menu was open: its release only closes it,
 /// however long the button was held.
 static CLOSING_PRESS: AtomicBool = AtomicBool::new(false);
+/// Generation counter ensuring only the latest outside-click watcher runs.
+static WATCH_GEN: AtomicU64 = AtomicU64::new(0);
 
 /// Makes the window, hidden. A webview made on the first click shows blank for a moment.
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
@@ -102,11 +104,15 @@ pub fn open(app: &AppHandle, at: PhysicalPosition<f64>) {
 /// Windows does not always give the menu the focus (the focus a click elsewhere would take
 /// away), so a press of any mouse button outside it closes it too, checked while it is open.
 fn watch_outside_clicks(app: AppHandle) {
+    let generation = WATCH_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn(async move {
         // A button still held from the click that opened the menu does not count.
         let mut was_down = true;
         loop {
             tokio::time::sleep(Duration::from_millis(15)).await;
+            if WATCH_GEN.load(Ordering::SeqCst) != generation {
+                return;
+            }
             let Some(w) = app.get_window(LABEL) else { return };
             if !w.is_visible().unwrap_or(false) {
                 return;
@@ -139,12 +145,12 @@ fn cursor_inside(w: &tauri::Window) -> bool {
 }
 
 pub fn hide(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window(LABEL) {
-        if w.is_visible().unwrap_or(false) {
-            let _ = w.hide();
-            if let Ok(mut t) = HIDDEN_AT.lock() {
-                *t = Some(Instant::now());
-            }
+    if let Some(w) = app.get_webview_window(LABEL)
+        && w.is_visible().unwrap_or(false)
+    {
+        let _ = w.hide();
+        if let Ok(mut t) = HIDDEN_AT.lock() {
+            *t = Some(Instant::now());
         }
     }
 }
@@ -178,11 +184,19 @@ pub fn tray_menu_state(app: AppHandle) -> View {
     }
 }
 
+/// Clamps IPC-provided menu dimensions to sane bounds and rejects NaN/infinity/non-positive values.
+fn sanitize_size(width: f64, height: f64) -> Result<(f64, f64), String> {
+    if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
+        return Err("invalid tray menu size".into());
+    }
+    Ok((width.ceil().clamp(120.0, 600.0), height.ceil().clamp(60.0, 900.0)))
+}
+
 /// The page's size, measured: the window takes it.
 #[tauri::command]
 pub fn tray_menu_resize(app: AppHandle, width: f64, height: f64) -> Result<(), String> {
     let w = app.get_window(LABEL).ok_or("The tray menu is missing")?;
-    let (width, height) = (width.ceil(), height.ceil());
+    let (width, height) = sanitize_size(width, height)?;
     if let Ok(mut s) = SIZE.lock() {
         *s = (width, height);
     }
@@ -232,5 +246,21 @@ pub async fn tray_menu_action(app: AppHandle, id: String) {
         }
         "quit" => desktop::quit(&app),
         other => log::warn!("tray menu: unknown item {other}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize_size;
+
+    #[test]
+    fn tray_menu_size_is_bounded_and_finite() {
+        assert!(sanitize_size(f64::NAN, 300.0).is_err());
+        assert!(sanitize_size(f64::INFINITY, 300.0).is_err());
+        assert!(sanitize_size(0.0, 300.0).is_err());
+        assert!(sanitize_size(-10.0, 300.0).is_err());
+        assert_eq!(sanitize_size(50.0, 20.0).unwrap(), (120.0, 60.0));
+        assert_eq!(sanitize_size(9999.0, 9999.0).unwrap(), (600.0, 900.0));
+        assert_eq!(sanitize_size(260.2, 330.1).unwrap(), (261.0, 331.0));
     }
 }

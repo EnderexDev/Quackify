@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { usePlayer, type Device } from "../state/player";
+import { usePlayerNow, usePlayerSelect, type Device } from "../state/player";
 import { CloseIcon, DeviceIcon, DevicesIcon } from "./icons";
 import { onPressAnywhere } from "./WindowControls";
 
@@ -24,12 +24,14 @@ const useHiddenFor = () =>
 
 /** The Spotify Connect picker: every device on the account, click one to move playback there. */
 export function DevicePicker() {
-  const player = usePlayer();
+  const devices = usePlayerSelect((p) => p.devices);
+  const remoteDevice = usePlayerSelect((p) => p.remoteDevice);
+  const getPlayer = usePlayerNow();
   const hidden = useHiddenFor();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   // The pill was closed: the button carries its dot, and opening the picker is the way back.
-  const minimized = !!player.remoteDevice && hidden === player.remoteDevice.id;
+  const minimized = !!remoteDevice && hidden === remoteDevice.id;
 
   // Close on a click outside or Escape.
   useEffect(() => {
@@ -44,18 +46,18 @@ export function DevicePicker() {
     };
   }, [open]);
 
-  const current = player.devices.find((d) => d.is_active) ?? player.devices.find((d) => d.is_local);
-  const others = player.devices.filter((d) => d !== current);
+  const current = devices.find((d) => d.is_active) ?? devices.find((d) => d.is_local);
+  const others = devices.filter((d) => d !== current);
 
   const pick = (d: Device) => {
-    player.transfer(d.id);
+    getPlayer().transfer(d.id);
     setOpen(false);
   };
 
   return (
     <div className="devices" ref={box}>
       <button
-        className={`icon-btn ${player.remoteDevice ? "remote" : ""} ${minimized ? "remote-min" : ""}`}
+        className={`icon-btn ${remoteDevice ? "remote" : ""} ${minimized ? "remote-min" : ""}`}
         onClick={() => setOpen(!open)}
         aria-label={t("Connect to a device")}
         title={t("Connect to a device")}
@@ -82,7 +84,7 @@ export function DevicePicker() {
               </div>
             </button>
           ))}
-          {player.devices.length === 0 && <div className="muted small pad">{t("Looking for devices…")}</div>}
+          {devices.length === 0 && <div className="muted small pad">{t("Looking for devices…")}</div>}
         </div>
       )}
     </div>
@@ -91,11 +93,10 @@ export function DevicePicker() {
 
 /** Over the player while another device is the one playing: its name and a way to bring the music here. */
 export function RemotePill() {
-  const player = usePlayer();
+  const d = usePlayerSelect((p) => p.remoteDevice);
+  const getPlayer = usePlayerNow();
   const hidden = useHiddenFor();
   const [leaving, setLeaving] = useState(false);
-  const d = player.remoteDevice;
-  const local = player.devices.find((x) => x.is_local);
 
   // Another device took over, or the music came back here: the pill shows again.
   useEffect(() => {
@@ -104,6 +105,7 @@ export function RemotePill() {
   }, [d?.id]);
 
   if (!d || hidden === d.id) return null;
+  const local = getPlayer().devices.find((x) => x.is_local);
   return (
     <div
       className={`remote-pill ${leaving ? "leaving" : ""}`}
@@ -114,7 +116,7 @@ export function RemotePill() {
       <DeviceIcon kind={d.kind} size={16} />
       <span className="remote-name">{t("Playing on {name}", { name: d.name })}</span>
       {local && (
-        <button className="remote-here" onClick={() => player.transfer(local.id)}>
+        <button className="remote-here" onClick={() => getPlayer().transfer(local.id)}>
           {t("Play here")}
         </button>
       )}

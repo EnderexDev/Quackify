@@ -413,6 +413,7 @@ pub async fn shutdown(app: &AppHandle) {
         engine.shutdown().await;
     }
     crate::media::publish(app, None);
+    crate::discord::clear(app);
 }
 
 /// The hub of the logged-in session, for callers outside a command (media keys, tray).
@@ -473,31 +474,51 @@ pub async fn spotify_restore(app: AppHandle, state: State<'_, SpotifyState>) -> 
             tauri::async_runtime::spawn(async move { old.shutdown().await });
         }
     }
-    if slot.is_none() {
-        if let Some(credentials) = open_cache(&app, None)?.credentials() {
-            *slot = Some(connect(&app, credentials).await?);
-        }
+    if slot.is_none()
+        && let Some(credentials) = open_cache(&app, None)?.credentials()
+    {
+        *slot = Some(connect(&app, credentials).await?);
     }
     Ok(status_of(&slot))
+}
+
+static LOGIN_IN_PROGRESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct LoginGuard;
+impl Drop for LoginGuard {
+    fn drop(&mut self) {
+        LOGIN_IN_PROGRESS.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 // The library's redirect listener blocks on accept() with no way out. A request without a
 // `code` makes it return an error, which is how a pending login gets cancelled.
 fn wake_redirect_listener() {
     use std::io::Write;
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    if !LOGIN_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let addr = REDIRECT_URI
         .trim_start_matches("http://")
         .split('/')
         .next()
         .unwrap_or_default();
-    if let Ok(mut stream) = std::net::TcpStream::connect(addr) {
-        let _ = stream.write_all(b"GET /login?error=cancelled HTTP/1.1\r\n\r\n");
+    let Ok(sock): Result<SocketAddr, _> = addr.parse() else { return };
+    if let Ok(mut stream) = TcpStream::connect_timeout(&sock, Duration::from_millis(500)) {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+        let _ = stream.write_all(b"GET /login?error=cancelled HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
     }
 }
 
 /// Opens the Spotify consent page in the browser and waits for the redirect.
 #[tauri::command]
 pub async fn spotify_login(app: AppHandle, state: State<'_, SpotifyState>) -> Result<Status, String> {
+    if LOGIN_IN_PROGRESS.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err("A login is already waiting in the browser.".into());
+    }
+    let _login_guard = LoginGuard;
     let page_lang = crate::settings::current(&app).language;
     let mut waiting = tauri::async_runtime::spawn_blocking(move || {
         OAuthClientBuilder::new(CLIENT_ID, REDIRECT_URI, SCOPES.to_vec())
@@ -512,7 +533,7 @@ pub async fn spotify_login(app: AppHandle, state: State<'_, SpotifyState>) -> Re
         Err(_) => {
             // Wake the listener so its thread ends and frees the port. A token exchange already
             // under way cannot be cancelled, so the wait for it is bounded too.
-            wake_redirect_listener();
+            let _ = tauri::async_runtime::spawn_blocking(wake_redirect_listener).await;
             let _ = tokio::time::timeout(LOGIN_CLEANUP_WAIT, waiting).await;
             return Err("login timed out, try again".into());
         }
@@ -534,6 +555,8 @@ pub async fn spotify_login(app: AppHandle, state: State<'_, SpotifyState>) -> Re
     let engine = connect(&app, Credentials::with_access_token(token.access_token)).await?;
     let mut slot = state.0.lock().await;
     if let Some(old) = slot.replace(engine) {
+        // Same device id as the new engine: keep the old session from sending a farewell.
+        old.hand_over();
         old.shutdown().await;
     }
     Ok(status_of(&slot))
@@ -541,8 +564,8 @@ pub async fn spotify_login(app: AppHandle, state: State<'_, SpotifyState>) -> Re
 
 /// Ends a pending login (the user closed the tab or changed their mind).
 #[tauri::command]
-pub fn spotify_cancel_login() {
-    wake_redirect_listener();
+pub async fn spotify_cancel_login() {
+    let _ = tauri::async_runtime::spawn_blocking(wake_redirect_listener).await;
 }
 
 #[tauri::command]
@@ -560,6 +583,7 @@ pub async fn spotify_logout(app: AppHandle, state: State<'_, SpotifyState>) -> R
         old.shutdown().await;
     }
     crate::media::publish(&app, None);
+    crate::discord::clear(&app);
     Ok(())
 }
 
@@ -675,12 +699,32 @@ pub async fn spotify_tracks(uris: Vec<String>, state: State<'_, SpotifyState>) -
     Ok(hub(&state).await?.tracks(uris).await)
 }
 
+fn valid_username(user: &str) -> bool {
+    !user.is_empty()
+        && user.len() <= 128
+        && user != "."
+        && user != ".."
+        && !user.contains("..")
+        && user.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '%' | '+'))
+}
+
+fn valid_playlist_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn valid_playlist_uri(uri: &str) -> bool {
+    uri.strip_prefix("spotify:playlist:").is_some_and(valid_playlist_id)
+}
+
 /// A user's profile as Spotify's own profile page reads it: name, picture, followers, public
 /// playlists and recently played artists. No username: the logged-in user.
 #[tauri::command]
 pub async fn spotify_user_profile(username: Option<String>, state: State<'_, SpotifyState>) -> Result<Value, String> {
     let session = session(&state).await?;
     let user = username.unwrap_or_else(|| session.username());
+    if !valid_username(&user) {
+        return Err("invalid username".into());
+    }
     let bytes = session
         .spclient()
         .get_user_profile(&user, Some(50), Some(20))
@@ -776,7 +820,7 @@ pub async fn spotify_edit_playlist(
     state: State<'_, SpotifyState>,
 ) -> Result<(), String> {
     let session = session(&state).await?;
-    let id = uri.strip_prefix("spotify:playlist:").ok_or("not a playlist")?;
+    let id = uri.strip_prefix("spotify:playlist:").filter(|s| valid_playlist_id(s)).ok_or("not a playlist")?;
     playlist_api(
         &session,
         &format!("/playlist/v2/playlist/{id}/changes"),
@@ -799,6 +843,9 @@ pub async fn spotify_edit_playlist(
 /// operations refuse playlist URIs, so playlists go through the playlist service.
 #[tauri::command]
 pub async fn spotify_rootlist_change(uri: String, add: bool, state: State<'_, SpotifyState>) -> Result<(), String> {
+    if !valid_playlist_uri(&uri) {
+        return Err("not a playlist".into());
+    }
     let session = session(&state).await?;
     let op = if add {
         serde_json::json!({ "kind": "ADD", "add": { "items": [{ "uri": uri }], "addFirst": true } })
@@ -944,6 +991,54 @@ pub async fn spotify_rootlist_has(uris: Vec<String>, state: State<'_, SpotifySta
     Ok(uris.iter().map(|u| saved.contains(u)).collect())
 }
 
+/// Debug builds, QUACKIFY_DROP_TEST set: takes the account's music to this device, kills the
+/// session as a dropped connection does (not through Engine::shutdown, so revive runs), then
+/// logs what the cluster says every 2 s, which is what Discord's Listen Along reads.
+#[cfg(debug_assertions)]
+fn drop_test(app: AppHandle, session: Session, hub: Arc<Hub>) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+        let me = session.device_id().to_string();
+        log::warn!("[drop-test] taking the music to {me}");
+        if let Err(e) = hub.transfer(me.clone()).await {
+            log::warn!("[drop-test] transfer failed: {e}");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
+        log::warn!("[drop-test] before the drop: {}", probe(&session).await);
+        log::warn!("[drop-test] dropping the session");
+        session.shutdown();
+        for i in 0..25 {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            let state = app.state::<SpotifyState>();
+            let current = state.0.lock().await.as_ref().filter(|e| !e.session.is_invalid()).map(|e| e.session.clone());
+            match current {
+                Some(s) => log::warn!("[drop-test] t+{}s: {}", (i + 1) * 2, probe(&s).await),
+                None => log::warn!("[drop-test] t+{}s: no live session yet", (i + 1) * 2),
+            }
+        }
+        log::warn!("[drop-test] done");
+    });
+}
+
+#[cfg(debug_assertions)]
+async fn probe(session: &Session) -> String {
+    let bytes = match session.spclient().request(&http::Method::GET, "/connect-state/v1/cluster", None, None).await {
+        Ok(b) => b,
+        Err(e) => return format!("cluster read failed: {e}"),
+    };
+    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let active = v["active_device_id"].as_str().unwrap_or("");
+    let me = session.device_id();
+    let listed = v["devices"].as_object().is_some_and(|d| d.contains_key(me));
+    let ps = &v["player_state"];
+    format!(
+        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} track={}",
+        ps["is_playing"].as_bool().unwrap_or(false),
+        ps["is_paused"].as_bool().unwrap_or(false),
+        ps["track"]["uri"].as_str().unwrap_or("")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -998,52 +1093,18 @@ mod tests {
             assert!(page.contains("html,body{height:100%;margin:0}"));
         }
     }
-}
 
-/// Debug builds, QUACKIFY_DROP_TEST set: takes the account's music to this device, kills the
-/// session as a dropped connection does (not through Engine::shutdown, so revive runs), then
-/// logs what the cluster says every 2 s, which is what Discord's Listen Along reads.
-#[cfg(debug_assertions)]
-fn drop_test(app: AppHandle, session: Session, hub: Arc<Hub>) {
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(8)).await;
-        let me = session.device_id().to_string();
-        log::warn!("[drop-test] taking the music to {me}");
-        if let Err(e) = hub.transfer(me.clone()).await {
-            log::warn!("[drop-test] transfer failed: {e}");
-        }
-        tokio::time::sleep(std::time::Duration::from_secs(12)).await;
-        log::warn!("[drop-test] before the drop: {}", probe(&session).await);
-        log::warn!("[drop-test] dropping the session");
-        session.shutdown();
-        for i in 0..25 {
-            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-            let state = app.state::<SpotifyState>();
-            let current = state.0.lock().await.as_ref().filter(|e| !e.session.is_invalid()).map(|e| e.session.clone());
-            match current {
-                Some(s) => log::warn!("[drop-test] t+{}s: {}", (i + 1) * 2, probe(&s).await),
-                None => log::warn!("[drop-test] t+{}s: no live session yet", (i + 1) * 2),
-            }
-        }
-        log::warn!("[drop-test] done");
-    });
-}
-
-#[cfg(debug_assertions)]
-async fn probe(session: &Session) -> String {
-    let bytes = match session.spclient().request(&http::Method::GET, "/connect-state/v1/cluster", None, None).await {
-        Ok(b) => b,
-        Err(e) => return format!("cluster read failed: {e}"),
-    };
-    let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    let active = v["active_device_id"].as_str().unwrap_or("");
-    let me = session.device_id();
-    let listed = v["devices"].as_object().is_some_and(|d| d.contains_key(me));
-    let ps = &v["player_state"];
-    format!(
-        "active=<{active}> me=<{me}> listed={listed} playing={} paused={} track={}",
-        ps["is_playing"].as_bool().unwrap_or(false),
-        ps["is_paused"].as_bool().unwrap_or(false),
-        ps["track"]["uri"].as_str().unwrap_or("")
-    )
+    #[test]
+    fn validates_playlist_and_username_inputs() {
+        assert!(valid_playlist_id("37i9dQZF1E8abc"));
+        assert!(!valid_playlist_id("../rootlist"));
+        assert!(!valid_playlist_id("abc?x=1"));
+        assert!(valid_playlist_uri("spotify:playlist:37i9dQZF1E8abc"));
+        assert!(!valid_playlist_uri("spotify:track:37i9dQZF1E8abc"));
+        assert!(!valid_playlist_uri("spotify:playlist:abc/def"));
+        assert!(valid_username("ender.dev"));
+        assert!(!valid_username(".."));
+        assert!(!valid_username("a/../b"));
+        assert!(!valid_username("user/evil"));
+    }
 }

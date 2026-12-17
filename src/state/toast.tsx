@@ -2,7 +2,7 @@
 // the same text replaces the one already shown. `toast()` is for errors (what a `catch` hands
 // over); `notify()` for what went right (success) or is just worth knowing (info). Either can
 // carry one action: Open, Undo, Try again.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckIcon } from "../components/icons";
 
 export type ToastKind = "success" | "info" | "error";
@@ -31,17 +31,32 @@ export function notify(text: string, opts: { kind?: Exclude<ToastKind, "error">;
 
 export function Toasts() {
   const [items, setItems] = useState<Toast[]>([]);
+  const timers = useRef(new Map<number, number>());
   useEffect(() => {
+    const map = timers.current;
     const add = (t: Toast) => {
       setItems((xs) => [...xs.filter((x) => x.text !== t.text), t].slice(-MAX));
-      setTimeout(() => setItems((xs) => xs.filter((x) => x.id !== t.id)), SHOWN_MS);
+      const handle = window.setTimeout(() => {
+        map.delete(t.id);
+        setItems((xs) => xs.filter((x) => x.id !== t.id));
+      }, SHOWN_MS);
+      map.set(t.id, handle);
     };
     listeners.add(add);
     return () => {
       listeners.delete(add);
+      map.forEach((h) => window.clearTimeout(h));
+      map.clear();
     };
   }, []);
-  const close = (id: number) => setItems((xs) => xs.filter((x) => x.id !== id));
+  const close = (id: number) => {
+    const h = timers.current.get(id);
+    if (h !== undefined) {
+      window.clearTimeout(h);
+      timers.current.delete(id);
+    }
+    setItems((xs) => xs.filter((x) => x.id !== id));
+  };
   return (
     <div className="toasts" role="status" aria-live="polite">
       {items.map((t) => (

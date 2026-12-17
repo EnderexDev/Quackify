@@ -170,7 +170,7 @@ impl Store {
     }
 
     pub fn get(&self) -> Settings {
-        self.current.lock().unwrap().clone()
+        self.current.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Puts `parent` back as the cache folder, only if the folder is still `expected` (nothing
@@ -187,7 +187,7 @@ impl Store {
     /// Saves `settings`; the previous ones come back. One save at a time, and the file is
     /// replaced whole, so it always matches what is in memory.
     pub fn set(&self, settings: Settings) -> Result<Settings, String> {
-        let mut current = self.current.lock().unwrap();
+        let mut current = self.current.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(file) = &self.file {
             if let Some(dir) = file.parent() {
                 std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -221,8 +221,13 @@ pub fn settings_get(app: AppHandle) -> View {
 /// Saves the settings. Audio ones rebuild the player, which takes a moment; the tray follows.
 #[tauri::command]
 pub async fn settings_set(app: AppHandle, settings: Settings) -> Result<(), String> {
-    // The language has its own command: a page holding an older copy must not undo it.
-    let settings = Settings { language: app.state::<Store>().get().language, ..settings };
+    // Language and cache_parent each have their own validated commands: settings_set never overwrites them.
+    let saved = app.state::<Store>().get();
+    let settings = Settings {
+        language: saved.language,
+        cache_parent: saved.cache_parent,
+        ..settings
+    };
     let before = app.state::<Store>().set(settings.clone())?;
     crate::desktop::sync_tray(&app);
     // The startup entry carries "start minimized" in its command line: rewrite it.
@@ -283,7 +288,7 @@ pub fn prepare_cache_dir(app: &AppHandle) -> Option<PathBuf> {
     };
     let ok = problem.is_none();
     if let Some(store) = app.try_state::<Store>() {
-        *store.cache_problem.lock().unwrap() = problem;
+        *store.cache_problem.lock().unwrap_or_else(|e| e.into_inner()) = problem;
     }
     ok.then_some(dir)
 }
@@ -332,12 +337,28 @@ pub struct CacheFolder {
     problem: Option<String>,
 }
 
+/// Validates a custom parent folder for the audio cache: must be an absolute path without `..`
+/// or control characters.
+fn validate_cache_parent(raw: &str) -> Result<PathBuf, String> {
+    use std::path::Component;
+    if raw.trim().is_empty() || raw.chars().any(char::is_control) {
+        return Err("Pick a valid folder for the song cache.".into());
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err("Pick an absolute folder without '..' for the song cache.".into());
+    }
+    Ok(path)
+}
+
 #[tauri::command]
 pub fn settings_cache_folder(app: AppHandle) -> CacheFolder {
     CacheFolder {
         folder: audio_cache_dir(&app).map(|d| d.display().to_string()).unwrap_or_default(),
         custom: current(&app).cache_parent.is_some(),
-        problem: app.try_state::<Store>().and_then(|s| s.cache_problem.lock().unwrap().clone()),
+        problem: app
+            .try_state::<Store>()
+            .and_then(|s| s.cache_problem.lock().unwrap_or_else(|e| e.into_inner()).clone()),
     }
 }
 
@@ -359,7 +380,7 @@ pub async fn settings_pick_folder(app: AppHandle) -> Option<String> {
 #[tauri::command]
 pub async fn settings_set_cache_folder(app: AppHandle, parent: Option<String>) -> Result<CacheFolder, String> {
     if let Some(p) = &parent {
-        let p = PathBuf::from(p);
+        let p = validate_cache_parent(p)?;
         tauri::async_runtime::spawn_blocking(move || check_writable(&p)).await.map_err(|e| e.to_string())??;
     }
     let store = app.state::<Store>();
@@ -372,10 +393,10 @@ pub async fn settings_set_cache_folder(app: AppHandle, parent: Option<String>) -
     // The old cache is deleted after the move: the new one must not be inside it, or the other
     // way round.
     let new = cache_dir_for(&app, parent.as_deref());
-    if let (Some(old), Some(new)) = (&old, &new) {
-        if nested(old, new) {
-            return Err("Pick a folder outside the current song cache.".into());
-        }
+    if let (Some(old), Some(new)) = (&old, &new)
+        && nested(old, new)
+    {
+        return Err("Pick a folder outside the current song cache.".into());
     }
     store.set(Settings { cache_parent: parent.clone(), ..before.clone() })?;
     let _ = app.emit("settings-changed", ());
@@ -433,6 +454,8 @@ pub async fn settings_cache_size(app: AppHandle) -> u64 {
 /// so its count of the cache's size starts over. Returns the size left.
 #[tauri::command]
 pub async fn settings_clear_cache(app: AppHandle) -> Result<u64, String> {
+    let store = app.state::<Store>();
+    let _one_at_a_time = store.cache_move.lock().await;
     if let Some(dir) = audio_cache_dir(&app) {
         match real_dir(dir.clone()) {
             Some(dir) => tauri::async_runtime::spawn_blocking(move || clear_dir(&dir)).await.map_err(|e| e.to_string())?,
@@ -586,5 +609,14 @@ mod tests {
         assert!(!a.player_differs(&Settings { close_to_tray: false, ..a.clone() }));
         assert!(a.player_differs(&Settings { quality: Quality::Normal, ..a.clone() }));
         assert!(a.player_differs(&Settings { autoplay: false, ..a.clone() }));
+    }
+
+    #[test]
+    fn cache_parent_rejects_relative_and_traversal() {
+        assert!(validate_cache_parent("").is_err());
+        assert!(validate_cache_parent("relative/dir").is_err());
+        assert!(validate_cache_parent(r"C:\Cache\..\Windows").is_err());
+        assert!(validate_cache_parent("C:\\Cache\0evil").is_err());
+        assert!(validate_cache_parent(r"C:\Cache\Music").is_ok());
     }
 }

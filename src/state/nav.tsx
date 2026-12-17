@@ -1,5 +1,5 @@
 // In-app navigation with back and forward, like a browser history of pages.
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 
 export type Route =
   | { page: "home" }
@@ -44,22 +44,37 @@ export function useNav(): Nav {
 
 const same = (a: Route, b: Route) => JSON.stringify(a) === JSON.stringify(b);
 
+const MAX_HISTORY = 200;
+
 export function NavProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<{ stack: Route[]; at: number }>({ stack: [{ page: "home" }], at: 0 });
   const route = state.stack[state.at];
 
-  const go = (r: Route) =>
-    setState((s) => (same(s.stack[s.at], r) ? s : { stack: [...s.stack.slice(0, s.at + 1), r], at: s.at + 1 }));
+  const go = useCallback(
+    (r: Route) =>
+      setState((s) => {
+        if (same(s.stack[s.at], r)) return s;
+        const next = [...s.stack.slice(0, s.at + 1), r];
+        const trimmed = next.length > MAX_HISTORY ? next.slice(next.length - MAX_HISTORY) : next;
+        return { stack: trimmed, at: trimmed.length - 1 };
+      }),
+    [],
+  );
 
-  const value: Nav = {
-    route,
-    go,
-    replace: (r) => setState((s) => ({ stack: s.stack.map((x, i) => (i === s.at ? r : x)), at: s.at })),
-    back: () => setState((s) => ({ ...s, at: Math.max(0, s.at - 1) })),
-    forward: () => setState((s) => ({ ...s, at: Math.min(s.stack.length - 1, s.at + 1) })),
-    canBack: state.at > 0,
-    canForward: state.at < state.stack.length - 1,
-    open: (uri, title) => {
+  const replace = useCallback(
+    (r: Route) =>
+      setState((s) =>
+        same(s.stack[s.at], r) ? s : { stack: s.stack.map((x, i) => (i === s.at ? r : x)), at: s.at },
+      ),
+    [],
+  );
+  const back = useCallback(() => setState((s) => (s.at > 0 ? { ...s, at: s.at - 1 } : s)), []);
+  const forward = useCallback(
+    () => setState((s) => (s.at < s.stack.length - 1 ? { ...s, at: s.at + 1 } : s)),
+    [],
+  );
+  const open = useCallback(
+    (uri: string, title?: string) => {
       // A folder is spotify:user:<id>:folder:<id>, so it goes before the profile.
       if (/^spotify:user:[^:]+:folder:/.test(uri)) go({ page: "library", filter: "Playlists", folder: uri, title });
       else if (uri.startsWith("spotify:artist:")) go({ page: "artist", uri });
@@ -69,7 +84,15 @@ export function NavProvider({ children }: { children: ReactNode }) {
       else if (uri.startsWith("spotify:episode:")) go({ page: "episode", uri });
       else if (uri.startsWith("spotify:user:")) go({ page: "user", uri });
     },
-  };
+    [go],
+  );
+
+  const canBack = state.at > 0;
+  const canForward = state.at < state.stack.length - 1;
+  const value = useMemo<Nav>(
+    () => ({ route, go, replace, back, forward, canBack, canForward, open }),
+    [route, go, replace, back, forward, canBack, canForward, open],
+  );
 
   return <NavContext.Provider value={value}>{children}</NavContext.Provider>;
 }

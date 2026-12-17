@@ -3,7 +3,7 @@
 // Dropped near an edge of the screen's work area, it snaps to it; where it was, and whether it
 // shows the lyrics (a taller window), is kept for next time.
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -23,6 +23,8 @@ const SETTLE: Duration = Duration::from_millis(200);
 
 /// Bumped by every move: only the last one of a drag snaps.
 static MOVES: AtomicU64 = AtomicU64::new(0);
+/// Ensures at most one settle task runs while the user drags the mini player.
+static WATCHING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
 struct Place {
@@ -96,11 +98,11 @@ pub fn open(app: &AppHandle) -> Result<(), String> {
 /// Puts the window where it was last time, if that is still on a screen; otherwise in the
 /// bottom right corner of the main window's screen.
 fn place(app: &AppHandle, window: &WebviewWindow, lyrics: bool) {
-    if let Some(p) = saved_place(app) {
-        if window.monitor_from_point(p.x as f64, p.y as f64).ok().flatten().is_some() {
-            let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
-            return;
-        }
+    if let Some(p) = saved_place(app)
+        && window.monitor_from_point(p.x as f64, p.y as f64).ok().flatten().is_some()
+    {
+        let _ = window.set_position(PhysicalPosition::new(p.x, p.y));
+        return;
     }
     let monitor = app
         .get_window("main")
@@ -138,20 +140,32 @@ pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             close(window.app_handle());
         }
         WindowEvent::Moved(_) => {
-            let n = MOVES.fetch_add(1, Ordering::SeqCst) + 1;
+            MOVES.fetch_add(1, Ordering::SeqCst);
+            if WATCHING.swap(true, Ordering::SeqCst) {
+                return;
+            }
             let window = window.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
+                    let seen = MOVES.load(Ordering::SeqCst);
                     tokio::time::sleep(SETTLE).await;
-                    if MOVES.load(Ordering::SeqCst) != n {
-                        return;
+                    if MOVES.load(Ordering::SeqCst) != seen {
+                        continue;
                     }
                     // Held still, but still held: not dropped yet.
-                    if !mouse_down() {
-                        break;
+                    if mouse_down() {
+                        continue;
                     }
+                    if window.is_visible().unwrap_or(false) {
+                        snap(&window);
+                    }
+                    WATCHING.store(false, Ordering::SeqCst);
+                    // A move that landed right before WATCHING cleared starts another cycle.
+                    if MOVES.load(Ordering::SeqCst) != seen && !WATCHING.swap(true, Ordering::SeqCst) {
+                        continue;
+                    }
+                    return;
                 }
-                snap(&window);
             });
         }
         _ => {}

@@ -4,7 +4,8 @@
 // Windows keeps the user's choice of app per link type, and no app may set it for them: Quackify
 // only shows up in the list, and the Settings page sends the user to Windows' page to pick it.
 // Spotify's own spotify: key is left alone (Spotify writes it back on every start anyway).
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -55,9 +56,21 @@ pub fn to_uri(arg: &str) -> Option<String> {
     if parts.first().is_some_and(|p| p.starts_with("intl-") || *p == "embed") {
         parts.remove(0);
     }
-    let id_ok = |id: &str| id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+    let id_ok = |id: &str| {
+        !id.is_empty()
+            && id != "."
+            && id != ".."
+            && !id.contains("..")
+            && id.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
     // Usernames come escaped in links (%2E, + for a space); they stay as they are.
-    let user_ok = |name: &str| name.chars().all(|c| c.is_ascii_alphanumeric() || "._-%+".contains(c));
+    let user_ok = |name: &str| {
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.contains("..")
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-%+".contains(c))
+    };
     match parts.as_slice() {
         ["user", _, "playlist", id, ..] if id_ok(id) => Some(format!("spotify:playlist:{id}")),
         // Liked Songs, and the tabs of Your Library. Saved episodes have no page of their own:
@@ -106,16 +119,67 @@ pub fn short_link(arg: &str) -> Option<String> {
         .then(|| format!("https://{}", &arg[arg.len() - host_and_code.len()..]))
 }
 
+/// Maximum bytes read from a short-link landing page when searching for `open.spotify.com/`.
+const MAX_SHORT_BODY: usize = 256 * 1024;
+
+/// Blocks redirects to non-HTTPS URLs, IP literals (including loopback/LAN/metadata), and local
+/// hostnames so resolving a short link cannot be turned into an SSRF primitive.
+fn redirect_allowed(url: &reqwest::Url) -> bool {
+    if url.scheme() != "https" {
+        return false;
+    }
+    let Some(host) = url.host_str() else { return false };
+    let lower = host.to_ascii_lowercase();
+    !(lower.is_empty()
+        || lower.starts_with('[')
+        || lower.parse::<std::net::IpAddr>().is_ok()
+        || lower == "localhost"
+        || lower.ends_with(".localhost")
+        || lower.ends_with(".local")
+        || lower.ends_with(".internal")
+        || !lower.contains('.'))
+}
+
+fn short_client() -> Option<&'static reqwest::Client> {
+    static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            let policy = reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 5 {
+                    attempt.stop()
+                } else if redirect_allowed(attempt.url()) {
+                    attempt.follow()
+                } else {
+                    attempt.stop()
+                }
+            });
+            reqwest::Client::builder()
+                .connect_timeout(Duration::from_secs(5))
+                .timeout(Duration::from_secs(10))
+                .redirect(policy)
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
+
 /// Where a short link points. spotify.link answers an app (not a browser) with a 200 page that
 /// carries the open.spotify.com address (measured 12/11/26: the redirect is in its script);
 /// spoti.fi redirects over HTTP.
 pub async fn resolve_short(url: &str) -> Option<String> {
-    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).build().ok()?;
-    let res = client.get(url).send().await.ok()?;
+    let mut res = short_client()?.get(url).send().await.ok()?;
     if let Some(uri) = to_uri(res.url().as_str()) {
         return Some(uri);
     }
-    let page = res.text().await.ok()?;
+    let mut raw = Vec::with_capacity(16 * 1024);
+    while let Ok(Some(chunk)) = res.chunk().await {
+        let take = (MAX_SHORT_BODY - raw.len()).min(chunk.len());
+        raw.extend_from_slice(&chunk[..take]);
+        if raw.len() >= MAX_SHORT_BODY {
+            break;
+        }
+    }
+    let page = String::from_utf8_lossy(&raw);
     page.match_indices("open.spotify.com/").find_map(|(at, _)| {
         let tail = &page[at..];
         let end = tail.find(|c: char| c == '"' || c == '\'' || c == '<' || c.is_whitespace()).unwrap_or(tail.len());
@@ -152,14 +216,14 @@ pub fn handle_args(app: &AppHandle, args: &[String]) {
 }
 
 fn hand_over(app: &AppHandle, uri: String) {
-    *app.state::<Pending>().0.lock().unwrap() = Some(uri);
+    *app.state::<Pending>().0.lock().unwrap_or_else(|e| e.into_inner()) = Some(uri);
     let _ = app.emit("open-link", ());
 }
 
 /// The link waiting to be opened, once: the page calls this when told and when it starts.
 #[tauri::command]
 pub fn links_take(app: AppHandle) -> Option<String> {
-    app.state::<Pending>().0.lock().unwrap().take()
+    app.state::<Pending>().0.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// Whether spotify: links open in Quackify.
@@ -218,25 +282,38 @@ mod registry {
 
     const CAPABILITIES: &str = r"Software\Quackify\Capabilities";
 
-    /// The user's own keys only: no administrator rights needed.
+    /// The user's own keys only: no administrator rights needed. Writes only keys that differ from
+    /// what Windows already holds, and notifies Explorer only when something actually changed.
     pub fn register() -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?.display().to_string();
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-        let set = |path: &str, name: &str, value: &str| -> std::io::Result<()> {
-            hkcu.create_subkey(path)?.0.set_value(name, &value)
+        let mut changed = false;
+        let mut set = |path: &str, name: &str, value: &str| -> std::io::Result<()> {
+            if let Ok(existing) = hkcu.open_subkey(path)
+                && existing.get_value::<String, _>(name).ok().as_deref() == Some(value)
+            {
+                return Ok(());
+            }
+            hkcu.create_subkey(path)?.0.set_value(name, &value)?;
+            changed = true;
+            Ok(())
         };
         let class = format!(r"Software\Classes\{PROG_ID}");
-        let write = || -> std::io::Result<()> {
-            set(&class, "", "Spotify link")?;
-            set(&class, "URL Protocol", "")?;
-            set(&format!(r"{class}\DefaultIcon"), "", &format!("\"{exe}\",0"))?;
-            set(&format!(r"{class}\shell\open\command"), "", &format!("\"{exe}\" \"%1\""))?;
-            set(CAPABILITIES, "ApplicationName", APP_NAME)?;
-            set(CAPABILITIES, "ApplicationDescription", "A yellow, duck-flavoured Spotify client")?;
-            set(&format!(r"{CAPABILITIES}\URLAssociations"), "spotify", PROG_ID)?;
-            set(r"Software\RegisteredApplications", APP_NAME, CAPABILITIES)
-        };
-        write().map_err(|e| e.to_string())?;
+        let icon = format!("\"{exe}\",0");
+        let cmd = format!("\"{exe}\" \"%1\"");
+        let entries = [
+            (class.as_str(), "", "Spotify link"),
+            (class.as_str(), "URL Protocol", ""),
+            (&format!(r"{class}\DefaultIcon"), "", icon.as_str()),
+            (&format!(r"{class}\shell\open\command"), "", cmd.as_str()),
+            (CAPABILITIES, "ApplicationName", APP_NAME),
+            (CAPABILITIES, "ApplicationDescription", "A yellow, duck-flavoured Spotify client"),
+            (&format!(r"{CAPABILITIES}\URLAssociations"), "spotify", PROG_ID),
+            (r"Software\RegisteredApplications", APP_NAME, CAPABILITIES),
+        ];
+        for (path, name, value) in entries {
+            set(path, name, value).map_err(|e| e.to_string())?;
+        }
         // With no Spotify app installed, Windows has no spotify: key at all, and Discord takes that
         // as "Spotify is not installed" and refuses Listen Along (05/12/26). The key goes to
         // Quackify then; a real Spotify's key is left alone.
@@ -245,15 +322,18 @@ mod registry {
             .and_then(|k| k.get_value::<String, _>(""))
             .ok();
         if super::takes_spotify_key(current.as_deref()) {
-            let write = || -> std::io::Result<()> {
-                set(r"Software\Classes\spotify", "", "URL:spotify")?;
-                set(r"Software\Classes\spotify", "URL Protocol", "")?;
-                set(r"Software\Classes\spotify\DefaultIcon", "", &format!("\"{exe}\",0"))?;
-                set(r"Software\Classes\spotify\shell\open\command", "", &format!("\"{exe}\" \"%1\""))
-            };
-            write().map_err(|e| e.to_string())?;
+            for (path, name, value) in [
+                (r"Software\Classes\spotify", "", "URL:spotify"),
+                (r"Software\Classes\spotify", "URL Protocol", ""),
+                (r"Software\Classes\spotify\DefaultIcon", "", icon.as_str()),
+                (r"Software\Classes\spotify\shell\open\command", "", cmd.as_str()),
+            ] {
+                set(path, name, value).map_err(|e| e.to_string())?;
+            }
         }
-        notify_changed();
+        if changed {
+            notify_changed();
+        }
         Ok(())
     }
 
@@ -364,10 +444,27 @@ mod tests {
         assert_eq!(to_uri("spotify:"), None);
         assert_eq!(to_uri("spotify:track:"), None);
         assert_eq!(to_uri("spotify:track:a b"), None);
+        assert_eq!(to_uri("spotify:track:.."), None);
+        assert_eq!(to_uri("spotify:track:."), None);
+        assert_eq!(to_uri("spotify:user:.."), None);
+        assert_eq!(to_uri("spotify:playlist:foo..bar"), None);
         assert_eq!(to_uri("spotify:collection:your-episodes"), None);
         assert_eq!(to_uri("spotify:search:"), None);
         assert_eq!(to_uri("spotify:track:a%20b"), None);
         assert_eq!(to_uri("https://example.com/track/abc"), None);
         assert_eq!(to_uri("C:\\Program Files\\Quackify\\quackify.exe"), None);
+    }
+
+    #[test]
+    fn redirect_policy_blocks_local_and_http() {
+        use super::redirect_allowed;
+        assert!(redirect_allowed(&"https://open.spotify.com/track/abc".parse().unwrap()));
+        assert!(redirect_allowed(&"https://spotify.app.link/abc".parse().unwrap()));
+        assert!(!redirect_allowed(&"http://open.spotify.com/track/abc".parse().unwrap()));
+        assert!(!redirect_allowed(&"https://127.0.0.1/admin".parse().unwrap()));
+        assert!(!redirect_allowed(&"https://169.254.169.254/latest".parse().unwrap()));
+        assert!(!redirect_allowed(&"https://localhost/test".parse().unwrap()));
+        assert!(!redirect_allowed(&"https://host.local/test".parse().unwrap()));
+        assert!(!redirect_allowed(&"https://[::1]/test".parse().unwrap()));
     }
 }

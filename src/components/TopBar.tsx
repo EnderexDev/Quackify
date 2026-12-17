@@ -120,8 +120,9 @@ export function TopBar({
 }
 
 function Avatar({ name, image, className = "" }: { name: string; image: string | null; className?: string }) {
-  return image ? (
-    <img className={`avatar ${className}`} src={image} alt="" />
+  const [failed, setFailed] = useState<string | null>(null);
+  return image && failed !== image ? (
+    <img className={`avatar ${className}`} src={image} alt="" decoding="async" onError={() => setFailed(image)} />
   ) : (
     <span className={`avatar ${className}`}>{name.slice(0, 1).toUpperCase()}</span>
   );

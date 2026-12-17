@@ -2,21 +2,20 @@
 // left the song, in the middle the controls and the progress, on the right lyrics, queue,
 // the Jam, devices and volume. An episode swaps shuffle and repeat for 15 seconds back and forward and
 // the sleep timer.
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { play } from "../api/spotify";
 import { useDiscordPresence } from "../state/discord";
-import { useJam } from "../state/jam";
 import { onPressAnywhere } from "./WindowControls";
 import { activeLine, useLyrics } from "../state/lyrics";
 import { useProgressMode } from "../state/meter";
 import { useNav } from "../state/nav";
 import { t } from "../i18n";
-import { currentQueue, repeatLabel, usePlayer, type NowPlaying } from "../state/player";
+import { currentQueue, repeatLabel, usePlayerNow, usePlayerSelect, type NowPlaying } from "../state/player";
 import { playerLyrics } from "../state/prefs";
 import { carriesSongs, droppedSongs, queueSongs, readDrop, useDrag } from "../state/drag";
 import { useSaved } from "../state/saved";
 import { sleepLabel, sleepMenu, useSleep, useSleepTimer } from "../state/sleep";
-import { notify, toast  } from "../state/toast";
+import { notify, toast } from "../state/toast";
 import { toggleMini, useMiniOpen } from "../state/windows";
 import { formatDuration } from "../util/format";
 import type { Panel } from "../App";
@@ -40,15 +39,13 @@ import {
   QueueIcon,
   RepeatIcon,
   ShuffleIcon,
-  VolumeIcon,
 } from "./icons";
-import { LikeButton } from "./LikeButton";
+import { LikeButtonView } from "./LikeButton";
+import { LyricLine } from "./LyricLine";
 import { openPlaylistPicker, trackMenu } from "./menus";
 import { ProgressBar } from "./ProgressBar";
-import { Slider } from "./Slider";
+import { VolumeCluster } from "./VolumeControls";
 
-/** How much one mouse wheel notch over the volume changes it. */
-const VOLUME_STEP = 0.05;
 /** How far the episode buttons jump. */
 const EPISODE_JUMP_MS = 15000;
 /**
@@ -57,38 +54,88 @@ const EPISODE_JUMP_MS = 15000;
  */
 const EPISODE_SPEED = false;
 
+/** Background side effects that belong to the player bar (isolated so Jam/sleep never re-render the bar). */
+const PlayerEffects = memo(function PlayerEffects() {
+  useSleepTimer();
+  useDiscordPresence();
+  return null;
+});
+
+/** Isolated progress bar + timestamps: only this subtree ticks 4x/sec while playing and visible. */
+function PlaybackProgress() {
+  const song = usePlayerSelect((p) => p.track);
+  const playing = usePlayerSelect((p) => p.playing);
+  const hasRemote = usePlayerSelect((p) => !!p.remoteDevice);
+  const getPlayer = usePlayerNow();
+  const progressMode = useProgressMode();
+  const [, tick] = useState(0);
+
+  useEffect(() => {
+    if (!playing) return;
+    let id = 0;
+    const sync = () => {
+      if (id) {
+        window.clearInterval(id);
+        id = 0;
+      }
+      if (document.visibilityState === "visible") {
+        tick((n) => n + 1);
+        id = window.setInterval(() => tick((n) => n + 1), 250);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (id) window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [playing]);
+
+  const p = getPlayer();
+  const duration = song?.duration_ms ?? 0;
+  return (
+    <div className="pb-progress">
+      <span className="time">{formatDuration(p.position())}</span>
+      <ProgressBar
+        uri={song?.uri ?? null}
+        duration={duration}
+        position={p.position}
+        playing={playing}
+        mode={hasRemote ? "simple" : progressMode}
+        disabled={!song || !duration}
+        onSeek={p.seek}
+      />
+      <span className="time">{formatDuration(duration)}</span>
+    </div>
+  );
+}
+
 /** `onPanel` toggles the queue; `panel` is the one open. */
 export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclude<Panel, null>) => void }) {
-  const p = usePlayer();
+  const song = usePlayerSelect((p) => p.track);
+  const playing = usePlayerSelect((p) => p.playing);
+  const shuffle = usePlayerSelect((p) => p.shuffle);
+  const repeat = usePlayerSelect((p) => p.repeat);
+  const hasRemote = usePlayerSelect((p) => !!p.remoteDevice);
+  const getPlayer = usePlayerNow();
   const nav = useNav();
   const openMenu = useContextMenu();
-  const song = p.track;
   const episode = !!song?.uri.startsWith("spotify:episode:");
-  const [, tick] = useState(0);
-  const [lastVolume, setLastVolume] = useState(0.5);
   const [lyricsPop, setLyricsPop] = useState(false);
   const lyricsPref = playerLyrics.use();
-  const progressMode = useProgressMode();
   const miniOpen = useMiniOpen();
   const sleep = useSleep();
-  useSleepTimer(p);
-  useDiscordPresence(p, useJam());
-  const [saved] = useSaved(song?.uri.startsWith("spotify:track:") ? song.uri : null);
-  const onVolumeWheel = useVolumeWheel(p);
-
-  // Re-render a few times a second while playing, so the progress bar moves.
-  useEffect(() => {
-    if (!p.playing) return;
-    const id = setInterval(() => tick((n) => n + 1), 250);
-    return () => clearInterval(id);
-  }, [p.playing]);
+  const [saved, toggleSaved] = useSaved(song?.uri.startsWith("spotify:track:") ? song.uri : null);
 
   const duration = song?.duration_ms ?? 0;
   const songOpen = nav.route.page === "song";
   const toggleSong = () => (songOpen ? nav.back() : nav.go({ page: "song" }));
   const withPopup = lyricsPref === "popup" || lyricsPref === "both";
   const withLine = lyricsPref === "line" || lyricsPref === "both";
-  const jump = (ms: number) => p.seek(Math.min(Math.max(0, p.position() + ms), Math.max(0, duration - 1000)));
+  const jump = (ms: number) => {
+    const p = getPlayer();
+    p.seek(Math.min(Math.max(0, p.position() + ms), Math.max(0, duration - 1000)));
+  };
 
   const sleepAt = (e: React.MouseEvent) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -105,7 +152,8 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
   };
 
   return (
-    <footer className={`playerbar ${p.remoteDevice ? "remote" : ""} ${song && !p.playing ? "paused" : ""} ${song ? "" : "idle"} ${episode ? "episode" : ""}`}>
+    <footer className={`playerbar ${hasRemote ? "remote" : ""} ${song && !playing ? "paused" : ""} ${song ? "" : "idle"} ${episode ? "episode" : ""}`}>
+      <PlayerEffects />
       <RemotePill />
       <QueueDrop />
       <div className="pb-left" onContextMenu={songMenu}>
@@ -131,7 +179,7 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
             </div>
             {song.uri.startsWith("spotify:track:") && (
               <>
-                <LikeButton uri={song.uri} className="pb-like" />
+                <LikeButtonView saved={saved} onToggle={toggleSaved} className="pb-like" />
                 <button
                   className="icon-btn pb-add"
                   aria-label={t("Add to playlist")}
@@ -161,11 +209,11 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
           ) : (
             <>
               <button
-                className={`icon-btn pb-shuffle ${p.shuffle ? "on" : ""}`}
-                onClick={() => p.setShuffle(!p.shuffle)}
+                className={`icon-btn pb-shuffle ${shuffle ? "on" : ""}`}
+                onClick={() => getPlayer().setShuffle(!shuffle)}
                 disabled={!song}
                 aria-label={t("Shuffle")}
-                title={p.shuffle ? t("Shuffle on") : t("Shuffle off")}
+                title={shuffle ? t("Shuffle on") : t("Shuffle off")}
               >
                 <ShuffleIcon size={18} />
               </button>
@@ -174,8 +222,8 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
               </button>
             </>
           )}
-          <button className="pb-play" onClick={p.toggle} disabled={!song} aria-label={p.playing ? t("Pause") : t("Play")}>
-            {p.playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
+          <button className="pb-play" onClick={() => getPlayer().toggle()} disabled={!song} aria-label={playing ? t("Pause") : t("Play")}>
+            {playing ? <PauseIcon size={20} /> : <PlayIcon size={20} />}
           </button>
           {episode ? (
             <>
@@ -190,30 +238,18 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
                 <NextIcon size={20} />
               </button>
               <button
-                className={`icon-btn pb-repeat ${p.repeat !== "off" ? "on" : ""}`}
-                onClick={p.cycleRepeat}
+                className={`icon-btn pb-repeat ${repeat !== "off" ? "on" : ""}`}
+                onClick={() => getPlayer().cycleRepeat()}
                 disabled={!song}
                 aria-label={t("Repeat")}
-                title={repeatLabel(p.repeat)}
+                title={repeatLabel(repeat)}
               >
-                <RepeatIcon size={18} one={p.repeat === "one"} />
+                <RepeatIcon size={18} one={repeat === "one"} />
               </button>
             </>
           )}
         </div>
-        <div className="pb-progress">
-          <span className="time">{formatDuration(p.position())}</span>
-          <ProgressBar
-            uri={song?.uri ?? null}
-            duration={duration}
-            position={p.position}
-            playing={p.playing}
-            mode={p.remoteDevice ? "simple" : progressMode}
-            disabled={!song || !duration}
-            onSeek={p.seek}
-          />
-          <span className="time">{formatDuration(duration)}</span>
-        </div>
+        <PlaybackProgress />
       </div>
 
       <div className="pb-right">
@@ -243,21 +279,7 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
         </button>
         <JamButton />
         <DevicePicker />
-        <button
-          className="icon-btn"
-          onWheel={onVolumeWheel}
-          aria-label={p.volume === 0 ? t("Unmute") : t("Mute")}
-          onClick={() => {
-            if (p.volume > 0) {
-              setLastVolume(p.volume);
-              p.setVolume(0);
-            } else p.setVolume(lastVolume || 0.5);
-          }}
-        >
-          <VolumeIcon size={20} level={p.volume} />
-        </button>
-        <Slider value={p.volume} onCommit={p.setVolume} live className="volume" onWheel={onVolumeWheel} />
-        <VolumePercent value={p.volume} onCommit={p.setVolume} onWheel={onVolumeWheel} />
+        <VolumeCluster />
         <button
           className={`icon-btn pb-mini ${miniOpen ? "on" : ""}`}
           onClick={toggleMini}
@@ -272,28 +294,38 @@ export function PlayerBar({ panel, onPanel }: { panel: Panel; onPanel: (p: Exclu
   );
 }
 
-/** The line being sung, under the song's name; nothing when the song has no synced lyrics. */
-export function LyricLine({ track }: { track: NowPlaying }) {
-  const p = usePlayer();
-  const state = useLyrics(track.uri);
-  const l = state.status === "ready" ? state.lyrics : null;
-  const i = activeLine(l, p.position());
-  const words = i >= 0 ? l!.lines[i].words : "";
-  if (!words) return null;
-  return (
-    <div className="pb-lyric" key={i} title={words}>
-      {words === "♪" ? words : `♪ ${words}`}
-    </div>
-  );
-}
-
 /** The mic's popup: four lines of the lyrics with the sung one lit, and a way to the song page. */
 function LyricsPopup({ track, onClose, onOpenPage }: { track: NowPlaying; onClose: () => void; onOpenPage: () => void }) {
-  const p = usePlayer();
+  const playing = usePlayerSelect((p) => p.playing);
+  const getPlayer = usePlayerNow();
   const state = useLyrics(track.uri);
   const box = useRef<HTMLDivElement>(null);
   const l = state.status === "ready" ? state.lyrics : null;
-  const active = activeLine(l, p.position());
+  const synced = !!l?.synced;
+  const [, tick] = useState(0);
+
+  useEffect(() => {
+    if (!playing || !synced) return;
+    let id = 0;
+    const sync = () => {
+      if (id) {
+        window.clearInterval(id);
+        id = 0;
+      }
+      if (document.visibilityState === "visible") {
+        tick((n) => n + 1);
+        id = window.setInterval(() => tick((n) => n + 1), 250);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (id) window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [playing, synced]);
+
+  const active = activeLine(l, getPlayer().position());
 
   // Close on a click outside (the mic button toggles it itself) or Escape.
   useEffect(() => {
@@ -342,78 +374,12 @@ function LyricsPopup({ track, onClose, onOpenPage }: { track: NowPlaying; onClos
         <div
           key={start + k}
           className={`lyrics-pop-line ${l!.synced && start + k === active ? "active" : ""}`}
-          onClick={() => l!.synced && p.seek(line.start_ms)}
+          onClick={() => l!.synced && getPlayer().seek(line.start_ms)}
         >
           {line.words || "♪"}
         </div>
       ))}
     </div>
-  );
-}
-
-/** The mouse wheel over a volume control: up raises it, down lowers it, VOLUME_STEP a notch. */
-export function useVolumeWheel(p: { volume: number; setVolume: (v: number) => void }) {
-  // The volume as last set here, so several wheel notches between renders add up.
-  const volume = useRef(p.volume);
-  volume.current = p.volume;
-  return (e: React.WheelEvent) => {
-    if (e.deltaY === 0) return;
-    const next = Math.min(1, Math.max(0, volume.current - Math.sign(e.deltaY) * VOLUME_STEP));
-    volume.current = next;
-    p.setVolume(next);
-  };
-}
-
-/** The volume as a percentage; click it to type one. Enter or leaving sets it, Escape cancels. */
-export function VolumePercent({
-  value,
-  onCommit,
-  onWheel,
-}: {
-  value: number;
-  onCommit: (v: number) => void;
-  onWheel: (e: React.WheelEvent) => void;
-}) {
-  const [text, setText] = useState<string | null>(null);
-  const shown = String(Math.round(value * 100));
-
-  const commit = () => {
-    if (text === null) return;
-    // Without the % first: a lone "%" would be Number("") = 0 and mute.
-    const typed = text.replace("%", "").replace(",", ".").trim();
-    const n = Number(typed);
-    setText(null);
-    if (typed !== "" && Number.isFinite(n)) onCommit(Math.min(100, Math.max(0, n)) / 100);
-  };
-
-  return (
-    <label className={`volume-pct ${text === null ? "" : "editing"}`} onWheel={text === null ? onWheel : undefined} title={t("Volume")}>
-      <input
-        value={text ?? shown}
-        inputMode="numeric"
-        maxLength={4}
-        aria-label={t("Volume percent")}
-        onFocus={(e) => {
-          setText(shown);
-          e.currentTarget.select();
-        }}
-        onChange={(e) => setText(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          // Keep keys here from reaching the app's shortcuts.
-          e.stopPropagation();
-          if (e.key === "Enter") e.currentTarget.blur();
-          if (e.key === "Escape") {
-            const input = e.currentTarget;
-            setText(null);
-            // Cancelled: blur without committing, once the cleared text has rendered.
-            setTimeout(() => input.blur());
-          }
-        }}
-      />
-      {/* While typing the box holds only the number, as in the Figma "volume % (editando)". */}
-      {text === null && "%"}
-    </label>
   );
 }
 
@@ -423,11 +389,14 @@ export function VolumePercent({
  */
 function QueueDrop() {
   const drag = useDrag();
-  const p = usePlayer();
-  const [over, setOver] = useState<"next" | "end" | null>(null);
-  useEffect(() => setOver(null), [drag]);
   if (!drag) return null;
-  const queued = p.queue.filter((q) => q.provider === "queue").length;
+  return <QueueDropZones />;
+}
+
+function QueueDropZones() {
+  const trackName = usePlayerSelect((p) => p.track?.name ?? null);
+  const queued = usePlayerSelect((p) => p.queue.filter((q) => q.provider === "queue").length);
+  const [over, setOver] = useState<"next" | "end" | null>(null);
   const drop = async (where: "next" | "end", e: React.DragEvent) => {
     if (!carriesSongs(e)) return;
     e.preventDefault();
@@ -468,7 +437,7 @@ function QueueDrop() {
   );
   return (
     <div className="pb-drop">
-      {zone("next", <NextIcon size={20} />, t("Play next"), p.track ? t("Right after {name}", { name: p.track.name }) : t("Before the rest of the queue"))}
+      {zone("next", <NextIcon size={20} />, t("Play next"), trackName ? t("Right after {name}", { name: trackName }) : t("Before the rest of the queue"))}
       {zone(
         "end",
         <QueueIcon size={20} />,

@@ -47,11 +47,12 @@ export function Artist({ uri }: { uri: string }) {
   const topUris = top.map((t) => t.uri);
   const isCurrent = !!trackUri && topUris.includes(trackUri);
 
-  const photo = data.header ?? data.image;
+  const rawPhoto = data.header ?? data.image;
+  const safePhoto = rawPhoto && /^https:\/\//i.test(rawPhoto) ? `url("${encodeURI(rawPhoto).replace(/["\\)]/g, encodeURIComponent)}")` : undefined;
 
   return (
     <div className="page artist">
-      <header className={`kit-card artist-hero ${photo ? "" : "no-photo"}`} style={{ backgroundImage: photo ? `url(${photo})` : undefined }}>
+      <header className={`kit-card artist-hero ${safePhoto ? "" : "no-photo"}`} style={{ backgroundImage: safePhoto }}>
         <div className="artist-hero-shade" />
         <div className="artist-hero-row">
           <div className="artist-hero-text">
@@ -247,8 +248,8 @@ function DiscographyPages({
 /** One release of the list: closed it is a line; open it lists its songs. */
 function Release({ card, artist: artistName }: { card: CardData; artist: string }) {
   const getPlayer = usePlayerNow();
-  const playingContext = usePlayerSelect((p) => p.contextUri);
-  const playing = usePlayerSelect((p) => p.playing);
+  const isCurrent = usePlayerSelect((p) => p.contextUri === card.uri);
+  const isPlaying = usePlayerSelect((p) => p.contextUri === card.uri && p.playing);
   const [open, setOpen] = useState(false);
   // A retry is a new key: the failed read is already out of the cache.
   const [attempt, setAttempt] = useState(0);
@@ -268,8 +269,8 @@ function Release({ card, artist: artistName }: { card: CardData; artist: string 
         <PlayButton
           size={36}
           className="release-play"
-          playing={playingContext === card.uri && playing}
-          onClick={() => (playingContext === card.uri ? getPlayer().toggle() : play.context(card.uri).catch(toast))}
+          playing={isPlaying}
+          onClick={() => (isCurrent ? getPlayer().toggle() : play.context(card.uri).catch(toast))}
         />
       </div>
       {open &&

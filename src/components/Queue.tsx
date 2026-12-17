@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { artist, collection, play, show, type QueueEdit } from "../api/spotify";
 import { useNav } from "../state/nav";
 import { t } from "../i18n";
-import { repeatLabel, usePlayer, type NowPlaying, type QueuedTrack } from "../state/player";
+import { repeatLabel, usePlayer, usePlayerSelect, type NowPlaying, type QueuedTrack } from "../state/player";
 import { useSaved } from "../state/saved";
 import { toast } from "../state/toast";
 import { formatDuration } from "../util/format";
@@ -14,7 +14,7 @@ import { Empty } from "../views/common";
 import { trackMenu } from "./menus";
 import { Segmented } from "./Segmented";
 import { Eq } from "./Eq";
-import { LikeButton } from "./LikeButton";
+import { LikeButtonView } from "./LikeButton";
 
 /** How many tracks each group shows, with names and covers. */
 const SHOWN = 30;
@@ -322,9 +322,9 @@ export function QueueRow({
   drag?: { start: () => void; over: () => void; drop: () => void; end: () => void; marker: boolean; dragging: boolean };
 }) {
   const nav = useNav();
-  const player = usePlayer();
+  const playing = usePlayerSelect((p) => (current ? p.playing : false));
   const openMenu = useContextMenu();
-  const [saved] = useSaved(track?.uri);
+  const [saved, toggleSaved] = useSaved(track?.uri);
   const playIt = onPlay ?? (() => item && play.skipTo(item.uri, item.uid).catch(toast));
   const heart = like && track?.uri.startsWith("spotify:track:");
   return (
@@ -362,9 +362,9 @@ export function QueueRow({
         <div className="queue-name">{track?.name ?? "…"}</div>
         <div className="queue-artists">{track?.artists.map((a) => a.name).join(", ")}</div>
       </div>
-      {heart && <LikeButton uri={track!.uri} size={16} className="row-like" />}
+      {heart && <LikeButtonView saved={saved} onToggle={toggleSaved} size={16} className="row-like" />}
       {current ? (
-        <Eq paused={!player.playing} />
+        <Eq paused={!playing} />
       ) : (
         <span className="queue-time">{track ? formatDuration(track.duration_ms) : ""}</span>
       )}

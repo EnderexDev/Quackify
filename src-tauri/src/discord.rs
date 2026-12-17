@@ -22,6 +22,8 @@ const RETRY: Duration = Duration::from_secs(15);
 const SETTLE: Duration = Duration::from_millis(800);
 /// Largest frame read from the pipe; Discord's answers are a few KB.
 const MAX_FRAME: usize = 1 << 20;
+/// Cap on unsolicited frames skipped while waiting for READY or a SET_ACTIVITY reply.
+const MAX_SKIP_FRAMES: usize = 32;
 
 #[derive(Deserialize, Clone, PartialEq, Debug)]
 pub struct Button {
@@ -130,29 +132,32 @@ impl Pipe {
 
     fn handshake(&mut self) -> io::Result<()> {
         self.send(0, &json!({ "v": 1, "client_id": CLIENT_ID }))?;
-        loop {
+        for _ in 0..MAX_SKIP_FRAMES {
             if self.recv()?["evt"] == "READY" {
                 return Ok(());
             }
         }
+        Err(io::Error::other("handshake did not receive READY"))
     }
 
     /// Shows `activity`, or clears it. A refusal is logged, not an error: the pipe still works.
-    fn set(&mut self, activity: Option<Value>) -> io::Result<()> {
+    fn set(&mut self, activity: Option<Value>, seq: u64) -> io::Result<()> {
         let mut args = json!({ "pid": std::process::id() });
         if let Some(a) = activity {
             args["activity"] = a;
         }
-        self.send(1, &json!({ "cmd": "SET_ACTIVITY", "args": args, "nonce": "presence" }))?;
-        loop {
+        let nonce = format!("presence-{seq}");
+        self.send(1, &json!({ "cmd": "SET_ACTIVITY", "args": args, "nonce": nonce }))?;
+        for _ in 0..MAX_SKIP_FRAMES {
             let msg = self.recv()?;
-            if msg["nonce"] == "presence" {
+            if msg["nonce"].as_str() == Some(nonce.as_str()) {
                 if msg["evt"] == "ERROR" {
                     log::warn!("discord: presence refused: {}", msg["data"]);
                 }
                 return Ok(());
             }
         }
+        Err(io::Error::other("presence reply timed out"))
     }
 }
 
@@ -161,6 +166,7 @@ fn run(rx: Receiver<Option<Presence>>) {
     // What Discord shows now, as far as this thread knows; None while not connected.
     let mut shown: Option<Option<Presence>> = None;
     let mut pipe: Option<Pipe> = None;
+    let mut seq: u64 = 0;
     loop {
         match rx.recv_timeout(RETRY) {
             Ok(p) => {
@@ -190,7 +196,8 @@ fn run(rx: Receiver<Option<Presence>>) {
         if shown.as_ref() == Some(&want) {
             continue;
         }
-        match p.set(want.as_ref().map(activity)) {
+        seq = seq.wrapping_add(1);
+        match p.set(want.as_ref().map(activity), seq) {
             Ok(()) => shown = Some(want.clone()),
             // Discord quit or restarted: open it again on the next round.
             Err(e) => {
@@ -212,13 +219,13 @@ pub struct Discord {
 
 impl Discord {
     fn push(&self, presence: Option<Presence>) {
-        let mut tx = self.tx.lock().unwrap();
+        let mut tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
         let sender = tx.get_or_insert_with(|| {
             let (tx, rx) = channel();
             std::thread::spawn(move || run(rx));
             tx
         });
-        if sender.send(presence.clone()).is_err() {
+        if sender.send(presence).is_err() {
             // The thread is gone: a new one next time.
             *tx = None;
         }
@@ -228,15 +235,28 @@ impl Discord {
 /// Shows the last presence asked for, or nothing, as the setting says now.
 pub fn refresh(app: &AppHandle) {
     let discord = app.state::<Discord>();
-    let presence = crate::settings::current(app).discord_presence.then(|| discord.last.lock().unwrap().clone()).flatten();
+    let presence = crate::settings::current(app)
+        .discord_presence
+        .then(|| discord.last.lock().unwrap_or_else(|e| e.into_inner()).clone())
+        .flatten();
     discord.push(presence);
+}
+
+/// Clears the saved and shown Discord presence (used on logout and shutdown).
+pub fn clear(app: &AppHandle) {
+    let discord = app.state::<Discord>();
+    *discord.last.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let tx = discord.tx.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(sender) = tx.as_ref() {
+        let _ = sender.send(None);
+    }
 }
 
 /// What plays now, for Discord; nothing when paused or idle.
 #[tauri::command]
 pub fn discord_presence(app: AppHandle, presence: Option<Presence>) {
     let discord = app.state::<Discord>();
-    let mut last = discord.last.lock().unwrap();
+    let mut last = discord.last.lock().unwrap_or_else(|e| e.into_inner());
     if *last == presence {
         return;
     }

@@ -7,7 +7,7 @@ import type { Card, Track } from "../api/types";
 import { songsOf, queueSongs } from "../state/drag";
 import { useNav } from "../state/nav";
 import { closePeek, pressInPeek, usePeekState, type PeekOpen } from "../state/peek";
-import { currentQueue, usePlayer } from "../state/player";
+import { currentQueue, usePlayerSelect } from "../state/player";
 import { useSaved } from "../state/saved";
 import { notify, toast  } from "../state/toast";
 import { coverColors, GRAPHITE, type CoverColors } from "../util/coverColors";
@@ -49,7 +49,7 @@ function PeekPanel({ peek }: { peek: PeekOpen }) {
   // It covers the whole window, title bar included: the window buttons stay usable above it.
   useWindowModal();
   const nav = useNav();
-  const player = usePlayer();
+  const currentUri = usePlayerSelect((p) => p.track?.uri ?? null);
   const openMenu = useContextMenu();
   const [saved, toggleSaved] = useSaved(card.kind === "liked" ? null : card.uri);
   const [data, setData] = useState<Preview | null>(null);
@@ -186,7 +186,7 @@ function PeekPanel({ peek }: { peek: PeekOpen }) {
           {shown.map((t, i) => (
             <button
               key={`${t.uri}:${i}`}
-              className={`peek-track ${player.track?.uri === t.uri ? "current" : ""}`}
+              className={`peek-track ${currentUri === t.uri ? "current" : ""}`}
               data-peek-act
               disabled={!t.playable}
               onClick={run(() => play.context(card.uri, t.uri).catch(toast))}

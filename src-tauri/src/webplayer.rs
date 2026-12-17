@@ -21,6 +21,18 @@ fn bounds<R: Runtime>(window: &Window<R>) -> tauri::Result<(LogicalPosition<f64>
     Ok((LogicalPosition::new(0.0, BAR_HEIGHT), LogicalSize::new(size.width, (size.height - BAR_HEIGHT).max(0.0))))
 }
 
+/// Only HTTPS web pages (Spotify and its OAuth sign-in providers) and `about:blank` may load in
+/// the child webview; local Tauri origins, `file:`, `javascript:` and `http:` are blocked.
+fn allowed_navigation(url: &tauri::Url) -> bool {
+    if url.as_str() == "about:blank" {
+        return true;
+    }
+    if url.scheme() != "https" {
+        return false;
+    }
+    !matches!(url.host_str(), None | Some("tauri.localhost" | "ipc.localhost" | "localhost" | "127.0.0.1" | "[::1]"))
+}
+
 // Async: a webview built in a synchronous command deadlocks on Windows (Tauri's own warning on
 // WebviewWindowBuilder::new, and add_child waits on the main thread the same way).
 #[tauri::command]
@@ -35,7 +47,11 @@ pub async fn web_player_open(app: AppHandle) -> Result<(), String> {
     }
     let (position, size) = bounds(&window).map_err(|e| e.to_string())?;
     window
-        .add_child(WebviewBuilder::new(LABEL, WebviewUrl::External(url)), position, size)
+        .add_child(
+            WebviewBuilder::new(LABEL, WebviewUrl::External(url)).on_navigation(allowed_navigation),
+            position,
+            size,
+        )
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
@@ -55,5 +71,23 @@ pub fn fit<R: Runtime>(window: &Window<R>) {
     if let Ok((position, size)) = bounds(window) {
         let _ = webview.set_position(position);
         let _ = webview.set_size(size);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::allowed_navigation;
+
+    #[test]
+    fn allows_spotify_https_and_blank_only() {
+        assert!(allowed_navigation(&"https://open.spotify.com/".parse().unwrap()));
+        assert!(allowed_navigation(&"https://accounts.google.com/o/oauth2/v2/auth".parse().unwrap()));
+        assert!(allowed_navigation(&"about:blank".parse().unwrap()));
+        assert!(!allowed_navigation(&"http://tauri.localhost/index.html".parse().unwrap()));
+        assert!(!allowed_navigation(&"https://tauri.localhost/index.html".parse().unwrap()));
+        assert!(!allowed_navigation(&"tauri://localhost/index.html".parse().unwrap()));
+        assert!(!allowed_navigation(&"http://open.spotify.com/".parse().unwrap()));
+        assert!(!allowed_navigation(&"file:///C:/Windows/System32/cmd.exe".parse().unwrap()));
+        assert!(!allowed_navigation(&"javascript:alert(1)".parse().unwrap()));
     }
 }

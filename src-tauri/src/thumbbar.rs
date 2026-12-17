@@ -3,6 +3,7 @@
 // the "TaskbarButtonCreated" message, again each time the window comes back from the tray), and
 // sends their clicks to the window as WM_COMMAND. Everything here runs on the window's thread.
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tauri::{AppHandle, Manager};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -72,8 +73,14 @@ pub fn setup(app: &AppHandle) {
     }
 }
 
+static LAST_STATE: AtomicU8 = AtomicU8::new(u8::MAX);
+
 /// Shows play or pause, and greys the buttons out with nothing to play.
 pub fn update(app: &AppHandle, playing: bool, has_song: bool) {
+    let encoded = (u8::from(playing) << 1) | u8::from(has_song);
+    if LAST_STATE.swap(encoded, Ordering::Relaxed) == encoded {
+        return;
+    }
     let Some(window) = app.get_webview_window("main") else { return };
     let _ = window.run_on_main_thread(move || {
         let Some(Some((list, hwnd, buttons))) = BAR.with(|b| {
@@ -98,7 +105,7 @@ pub fn update(app: &AppHandle, playing: bool, has_song: bool) {
 /// calls to Windows come after, with it free, since Windows sends the window messages from
 /// inside them (and a panic here, in a window procedure, aborts the app).
 enum Todo {
-    Add(HWND, [THUMBBUTTON; 3]),
+    Add(HWND, Box<[THUMBBUTTON; 3]>),
     Run(AppHandle, Action),
 }
 
@@ -108,7 +115,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         let b = b.try_borrow().ok()?;
         let bar = b.as_ref()?;
         if msg == bar.taskbar_created {
-            return Some(Todo::Add(bar.hwnd, buttons(bar)));
+            return Some(Todo::Add(bar.hwnd, Box::new(buttons(bar))));
         }
         if msg == WM_COMMAND && (wparam.0 >> 16) as u32 & 0xFFFF == THBN_CLICKED {
             let action = match (wparam.0 & 0xFFFF) as u32 {
@@ -125,10 +132,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
         Some(Todo::Add(hwnd, buttons)) => {
             if let Some(list) = add(hwnd, &buttons) {
                 BAR.with(|b| {
-                    if let Ok(mut b) = b.try_borrow_mut() {
-                        if let Some(bar) = b.as_mut() {
-                            bar.list = Some(list);
-                        }
+                    if let Ok(mut b) = b.try_borrow_mut()
+                        && let Some(bar) = b.as_mut()
+                    {
+                        bar.list = Some(list);
                     }
                 });
             }

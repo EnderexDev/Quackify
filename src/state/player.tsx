@@ -154,7 +154,8 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
   // another goes on top. (Spotify's own list of previous tracks leaves out queued songs.)
   const [history, setHistory] = useState<QueuedTrack[]>(() => {
     try {
-      return JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+      const parsed = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -174,7 +175,11 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
           0,
           HISTORY_SIZE,
         );
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+        try {
+          localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+        } catch {
+          // Storage full or unavailable.
+        }
         return next;
       });
     }
@@ -208,6 +213,7 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
   };
 
   useEffect(() => {
+    let alive = true;
     // The local listening history hears each change of song, place or state (state/listening.ts).
     const sample = () => {
       const pb = viewRef.current?.playback;
@@ -224,17 +230,38 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
         now: Date.now(),
       });
     };
+    const sameDevices = (a: Device[], b: Device[]) =>
+      a.length === b.length &&
+      a.every((x, i) => {
+        const y = b[i];
+        return x.id === y.id && x.name === y.name && x.kind === y.kind && x.volume === y.volume && x.is_active === y.is_active && x.is_local === y.is_local;
+      });
+    const sameQueue = (a: QueuedTrack[], b: QueuedTrack[]) =>
+      a.length === b.length && a.every((x, i) => x.uri === b[i].uri && x.uid === b[i].uid && x.provider === b[i].provider);
     const applyView = (v: ConnectView) => {
-      viewRef.current = v;
-      setView(v);
-      setPending((p) =>
-        p.volume !== undefined && performance.now() < volumeHeldUntil.current ? { volume: p.volume } : {},
-      );
-      if (v.playback) {
-        setPlaying(v.playback.is_playing);
-        setClock(v.playback.position_ms, v.playback.is_playing);
+      if (!alive) return;
+      const prev = viewRef.current;
+      // Preserve array references when unchanged so selector subscribers skip unnecessary re-renders.
+      const devices = prev && sameDevices(prev.devices, v.devices) ? prev.devices : v.devices;
+      const playback =
+        v.playback && prev?.playback && sameQueue(prev.playback.next_tracks, v.playback.next_tracks)
+          ? { ...v.playback, next_tracks: prev.playback.next_tracks }
+          : v.playback;
+      const nextView = devices === v.devices && playback === v.playback ? v : { ...v, devices, playback };
+      viewRef.current = nextView;
+      setView(nextView);
+      setPending((p) => {
+        const keepVolume = p.volume !== undefined && performance.now() < volumeHeldUntil.current;
+        if (keepVolume) {
+          return p.shuffle === undefined && p.repeat === undefined ? p : { volume: p.volume };
+        }
+        return p.volume === undefined && p.shuffle === undefined && p.repeat === undefined ? p : {};
+      });
+      if (nextView.playback) {
+        setPlaying(nextView.playback.is_playing);
+        setClock(nextView.playback.position_ms, nextView.playback.is_playing);
         sample();
-      } else if (v.active_device_id === null) {
+      } else if (nextView.active_device_id === null) {
         setPlaying(false);
         clock.current.running = false;
       }
@@ -245,6 +272,7 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
       const askedTrack = trackVersion.current;
       invoke<{ connect: ConnectView; now_playing: NowPlaying | null }>("spotify_player_state")
         .then((s) => {
+          if (!alive) return;
           if (viewVersion.current === askedView) applyView(s.connect);
           if (trackVersion.current === askedTrack && s.now_playing) setTrack(s.now_playing);
         })
@@ -253,14 +281,17 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
     resyncRef.current = resync;
     const offs = [
       listen<ConnectView>("connect", ({ payload }) => {
+        if (!alive) return;
         viewVersion.current++;
         applyView(payload);
       }),
       listen<NowPlaying>("now-playing", ({ payload }) => {
+        if (!alive) return;
         trackVersion.current++;
         setTrack(payload);
       }),
       listen<LocalEvent>("player-event", ({ payload: e }) => {
+        if (!alive) return;
         viewVersion.current++;
         if (e.kind === "unavailable") {
           notify(t("A track is not available, skipping it."), { kind: "info" });
@@ -293,13 +324,18 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
       }),
     ];
     // Listen first, then read the snapshot, so nothing slips between the two.
-    Promise.all(offs).then(resync);
+    Promise.all(offs).then(() => alive && resync());
     // Closing to the tray hides the window without unloading it: both count what played so far.
     const onLeave = () => record && flush();
     const onHide = () => record && document.visibilityState === "hidden" && flush();
     window.addEventListener("pagehide", onLeave);
     document.addEventListener("visibilitychange", onHide);
     return () => {
+      alive = false;
+      if (volumeTimer.current) {
+        window.clearTimeout(volumeTimer.current);
+        volumeTimer.current = 0;
+      }
       window.removeEventListener("pagehide", onLeave);
       document.removeEventListener("visibilitychange", onHide);
       offs.forEach((o) => o.then((f) => f()));
@@ -348,10 +384,13 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
       (playing ? play.pause() : play.resume()).catch(failed);
     },
     seek: (ms) => {
-      setClock(ms, clock.current.running);
-      play.seek(ms).catch(failed);
+      if (!Number.isFinite(ms)) return;
+      const clamped = Math.max(0, duration ? Math.min(ms, duration) : ms);
+      setClock(clamped, clock.current.running);
+      play.seek(clamped).catch(failed);
     },
     setVolume: (v) => {
+      if (!Number.isFinite(v)) return;
       v = Math.min(1, Math.max(0, v));
       setPending((p) => ({ ...p, volume: v }));
       volumeHeldUntil.current = performance.now() + VOLUME_HOLD_MS;

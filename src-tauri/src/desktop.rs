@@ -97,33 +97,43 @@ pub fn show_window(app: &AppHandle) {
     }
 }
 
-/// The close button hides the window when closing to the tray is on.
+/// The close button hides the window when closing to the tray is on, or runs graceful shutdown first.
 pub fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
     if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
         crate::webplayer::fit(window);
     }
     if let WindowEvent::CloseRequested { api, .. } = event {
         let quitting = window.state::<Desktop>().quitting.load(Ordering::SeqCst);
-        if settings::current(window.app_handle()).close_to_tray && !quitting {
+        if window.label() == "main" {
+            if !quitting {
+                api.prevent_close();
+                let _ = window.hide();
+                if !settings::current(window.app_handle()).close_to_tray {
+                    quit(window.app_handle());
+                }
+            }
+        } else if settings::current(window.app_handle()).close_to_tray && !quitting {
             api.prevent_close();
             let _ = window.hide();
         }
     }
     // Closed for real: the app ends with it. The tray menu's window, always there and hidden,
     // would otherwise keep it running with no window to show.
-    if let WindowEvent::Destroyed = event {
-        if window.label() == "main" {
-            window.app_handle().exit(0);
-        }
+    if let WindowEvent::Destroyed = event
+        && window.label() == "main"
+    {
+        window.app_handle().exit(0);
     }
 }
 
 /// Leaves for real: the session goes first, so other Spotify apps stop listing this device.
 pub fn quit(app: &AppHandle) {
-    app.state::<Desktop>().quitting.store(true, Ordering::SeqCst);
+    if app.state::<Desktop>().quitting.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        crate::spotify::shutdown(&app).await;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(4), crate::spotify::shutdown(&app)).await;
         app.exit(0);
     });
 }

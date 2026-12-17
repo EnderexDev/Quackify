@@ -189,7 +189,7 @@ fn matches(song: &Song, title: &str, artists: &[&str], duration_ms: u64) -> bool
         .iter()
         .map(|a| norm(a))
         .filter(|a| !a.is_empty())
-        .any(|ours| theirs.iter().any(|t| *t == ours))
+        .any(|ours| theirs.contains(&ours))
 }
 
 /// Where a credit joins several artists: "A & B", "A, B", "A feat. B", "A x B", "A e B".
@@ -216,10 +216,10 @@ fn is_tag(s: &str) -> bool {
 
 fn clean_title(title: &str) -> String {
     let mut t = title.to_string();
-    if let Some(i) = t.find(" - ") {
-        if is_tag(&t[i + 3..]) {
-            t.truncate(i);
-        }
+    if let Some(i) = t.find(" - ")
+        && is_tag(&t[i + 3..])
+    {
+        t.truncate(i);
     }
     // Brackets that hold a tag go; the others stay.
     let mut out = String::new();
@@ -256,10 +256,11 @@ fn norm(s: &str) -> String {
         };
         if c.is_alphanumeric() {
             out.push(c);
-        } else if c.is_whitespace() || matches!(c, '-' | '/' | '_' | '.' | ',') {
-            if !out.ends_with(' ') && !out.is_empty() {
-                out.push(' ');
-            }
+        } else if (c.is_whitespace() || matches!(c, '-' | '/' | '_' | '.' | ','))
+            && !out.ends_with(' ')
+            && !out.is_empty()
+        {
+            out.push(' ');
         }
         // Apostrophes and other marks vanish: "don't" and "dont" are the same.
     }

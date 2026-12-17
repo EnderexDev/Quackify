@@ -27,9 +27,11 @@ export function linkToUri(text: string): string | null {
   const parts = path.split(/[:/]/).filter(Boolean);
   // open.spotify.com/intl-pt/track/ID and the embed player's open.spotify.com/embed/track/ID.
   if (parts[0]?.startsWith("intl-") || parts[0] === "embed") parts.shift();
-  const idOk = (id: string | undefined): id is string => !!id && /^[A-Za-z0-9._-]+$/.test(id);
+  const idOk = (id: string | undefined): id is string =>
+    !!id && id !== "." && id !== ".." && !id.includes("..") && /^[A-Za-z0-9._-]+$/.test(id);
   // Usernames and search words come escaped in links (%2E, + for a space); they stay as they are.
-  const userOk = (name: string | undefined): name is string => !!name && /^[A-Za-z0-9._%+-]+$/.test(name);
+  const userOk = (name: string | undefined): name is string =>
+    !!name && name !== "." && name !== ".." && !name.includes("..") && /^[A-Za-z0-9._%+-]+$/.test(name);
   const [a, b, c, d] = parts;
   const tabs = ["albums", "artists", "podcasts", "playlists"];
   if (a === "user" && c === "playlist" && idOk(d)) return `spotify:playlist:${d}`;

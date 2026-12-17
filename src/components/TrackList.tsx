@@ -12,7 +12,7 @@ import { formatAgo, formatCount, formatDuration } from "../util/format";
 import { useContextMenu, type MenuItem } from "./ContextMenu";
 import { Cover } from "./Cover";
 import { CheckIcon, ClockIcon, CloseIcon, HeartIcon, HeartOutlineIcon, MoreIcon, PauseIcon, PlayIcon, PlaylistAddIcon, QueueIcon } from "./icons";
-import { LikeButton } from "./LikeButton";
+import { LikeButtonView } from "./LikeButton";
 import { TRACKS_MIME, trackMenu, tracksMenu } from "./menus";
 import { beginDrag } from "../state/drag";
 import { Eq } from "./Eq";
@@ -56,11 +56,10 @@ export function TrackList({
   /** Where each row sits in the list's own order, when the rows are sorted or filtered. */
   positions?: number[];
 }) {
-  // Only what the rows show is read, so a volume change or a cluster update re-renders nothing here.
-  const currentUri = usePlayerSelect((p) => p.track?.uri ?? null);
-  const playerContext = usePlayerSelect((p) => p.contextUri);
-  const playerIndex = usePlayerSelect((p) => p.index);
-  const playing = usePlayerSelect((p) => p.playing);
+  // Guard by contextUri so playback changes in another playlist re-render nothing here.
+  const currentUri = usePlayerSelect((p) => (!contextUri || p.contextUri === contextUri ? (p.track?.uri ?? null) : null));
+  const playerIndex = usePlayerSelect((p) => (!contextUri || p.contextUri === contextUri ? p.index : null));
+  const playing = usePlayerSelect((p) => (!contextUri || p.contextUri === contextUri ? p.playing : false));
   const getPlayer = usePlayerNow();
   const nav = useNav();
   const openMenu = useContextMenu();
@@ -68,6 +67,16 @@ export function TrackList({
   const anchor = useRef<number | null>(null);
   const [dragFrom, setDragFrom] = useState<number[] | null>(null);
   const [dropAt, setDropAt] = useState<number | null>(null);
+  const dragFromSet = useMemo(() => (dragFrom ? new Set(dragFrom) : null), [dragFrom]);
+  const duplicateUris = useMemo(() => {
+    const seen = new Set<string>();
+    const dupes = new Set<string>();
+    for (const t of tracks) {
+      if (seen.has(t.uri)) dupes.add(t.uri);
+      else seen.add(t.uri);
+    }
+    return dupes;
+  }, [tracks]);
 
   // The rows change (removed, moved, sorted, filtered): the selection would point elsewhere.
   // More rows loaded at the end keep it.
@@ -83,9 +92,8 @@ export function TrackList({
 
   const isCurrent = (t: Track, i: number) =>
     currentUri === t.uri &&
-    (!contextUri || playerContext === contextUri) &&
     // In a context, the same song can be listed twice: only the playing copy lights up.
-    (!contextUri || playerIndex === (positions?.[i] ?? i) || !tracks.some((x, j) => j !== i && x.uri === t.uri));
+    (!contextUri || playerIndex === (positions?.[i] ?? i) || !duplicateUris.has(t.uri));
 
   const sorted = (s: Set<number>) => [...s].sort((a, b) => a - b);
   const removable = (indices: number[]) => !!onRemove && indices.every((i) => tracks[i]?.uid);
@@ -233,7 +241,7 @@ export function TrackList({
             showAdded={showAdded}
             showCover={showCover}
             marker={dragFrom && dropAt === i ? "before" : dragFrom && dropAt === i + 1 && i === tracks.length - 1 ? "after" : null}
-            dragging={!!dragFrom?.includes(i)}
+            dragging={!!dragFromSet?.has(i)}
             h={handlers}
           />
         );
@@ -365,7 +373,7 @@ const TrackRow = memo(function TrackRow({
   dragging: boolean;
   h: MutableRefObject<RowHandlers>;
 }) {
-  const [saved] = useSaved(track.uri);
+  const [saved, toggleSaved] = useSaved(track.uri);
 
   return (
     <div
@@ -439,7 +447,7 @@ const TrackRow = memo(function TrackRow({
       )}
       {showAlbum && showAdded && <span className="track-added">{formatAgo(track.addedAt)}</span>}
       <span className="track-time">
-        <LikeButton uri={track.uri} size={16} className="row-like" />
+        <LikeButtonView saved={saved} onToggle={toggleSaved} size={16} className="row-like" />
         <span>{formatDuration(track.durationMs)}</span>
         <button
           className="row-more"

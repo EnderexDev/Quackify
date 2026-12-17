@@ -3,10 +3,18 @@ import { t } from "../i18n";
 import { useSaved } from "../state/saved";
 import { HeartIcon, HeartOutlineIcon } from "./icons";
 
-/** The heart: saves a song to Liked Songs (or an album, playlist or artist to the library).
- * Liking makes it pop and throw six sparks (motion.css). */
-export function LikeButton({ uri, size = 18, className = "" }: { uri: string; size?: number; className?: string }) {
-  const [saved, toggle] = useSaved(uri);
+/** Presentational heart when the caller already reads `useSaved`, avoiding duplicate store subscriptions. */
+export function LikeButtonView({
+  saved,
+  onToggle,
+  size = 18,
+  className = "",
+}: {
+  saved: boolean | undefined;
+  onToggle: () => void;
+  size?: number;
+  className?: string;
+}) {
   // Bumped on each like: a new key replays the pop and the sparks. The two keys differ: siblings
   // with the same key leave the old heart in the DOM on each unlike (one more heart every time).
   const [burst, setBurst] = useState(0);
@@ -19,7 +27,7 @@ export function LikeButton({ uri, size = 18, className = "" }: { uri: string; si
       onClick={(e) => {
         e.stopPropagation();
         if (!saved) setBurst((n) => n + 1);
-        toggle();
+        onToggle();
       }}
     >
       {saved ? <HeartIcon key={`heart-${burst}`} size={size} /> : <HeartOutlineIcon size={size} />}
@@ -32,6 +40,13 @@ export function LikeButton({ uri, size = 18, className = "" }: { uri: string; si
       )}
     </button>
   );
+}
+
+/** The heart: saves a song to Liked Songs (or an album, playlist or artist to the library).
+ * Liking makes it pop and throw six sparks (motion.css). */
+export function LikeButton({ uri, size = 18, className = "" }: { uri: string; size?: number; className?: string }) {
+  const [saved, toggle] = useSaved(uri);
+  return <LikeButtonView saved={saved} onToggle={toggle} size={size} className={className} />;
 }
 
 /** "Save" / "Saved" for albums and playlists, "Follow" / "Following" for artists. */

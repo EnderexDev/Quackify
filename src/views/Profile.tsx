@@ -22,12 +22,17 @@ export function ProfileView({ uri }: { uri: string }) {
   const [following, setFollowing] = useState<boolean | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [allTracks, setAllTracks] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState<string | null>(null);
   const openMenu = useContextMenu();
 
   useEffect(() => {
     if (!p) return;
-    if (p.isMe) topContent().then(setTop, () => setTop(null));
-    else isFollowingUser(p.uri).then(setFollowing, () => {});
+    let alive = true;
+    if (p.isMe) topContent().then((d) => alive && setTop(d), () => alive && setTop(null));
+    else isFollowingUser(p.uri).then((f) => alive && setFollowing(f), () => {});
+    return () => {
+      alive = false;
+    };
   }, [p]);
 
   if (error) return <Failed error={error} onRetry={retry} />;
@@ -61,7 +66,11 @@ export function ProfileView({ uri }: { uri: string }) {
       {/* The profile in a floating card: the photo, the name as the big title, the counts, Follow
           (or Copy profile link on yours), and the menu in the card's corner button. */}
       <header className="profile-hero kit-card">
-        {p.image ? <img className="profile-avatar" src={p.image} alt="" /> : <span className="profile-avatar">{p.name.slice(0, 1).toUpperCase()}</span>}
+        {p.image && avatarFailed !== p.image ? (
+          <img className="profile-avatar" src={p.image} alt="" decoding="async" onError={() => setAvatarFailed(p.image)} />
+        ) : (
+          <span className="profile-avatar">{p.name.slice(0, 1).toUpperCase()}</span>
+        )}
         <div className="profile-text">
           <span className="hero-kind">{t("Profile")}</span>
           <h1 className="kit-title view-title profile-name">{p.name}</h1>

@@ -7,6 +7,17 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Changed
+- **performance:** large playlists load and sort significantly faster, playback ticks and volume changes only re-render the affected controls, audio metering precomputes its FFT tables and pauses while windows are hidden, and secondary windows and routes load on demand.
+
+### Fixed
+- **lifecycle:** closing the main window with close-to-tray disabled now shuts down the Spotify session cleanly, logging out or switching accounts clears Discord presence and cached library/Jam state, and library counts refresh after library edits.
+- **stability:** bounded caches and cleanup across Spotify requests, Connect tracks, saved flags, waveforms, toasts, and timers prevent unbounded growth, login/request races, and failures when local storage is unavailable.
+
+### Security
+- **isolation:** added a strict Content Security Policy, scoped Tauri capabilities per webview so the embedded Spotify web player does not inherit main-window permissions, restricted web-player navigation to HTTPS, and scoped external URL opening to this repository's GitHub pages.
+- **validation:** hardened installer paths and temp-file extraction, restricted short-link redirects against local and non-HTTPS targets, validated Spotify/Connect/Pathfinder/tray inputs, sanitized artist banner URLs, and updated Vite to fix a critical vulnerability.
+
 ## [1.0.16] - 2026-12-15
 
 ### Changed

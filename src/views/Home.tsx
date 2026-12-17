@@ -228,9 +228,8 @@ function Shortcut({ card }: { card: CardData }) {
   const nav = useNav();
   const openMenu = useContextMenu();
   const getPlayer = usePlayerNow();
-  const playingContext = usePlayerSelect((p) => p.contextUri);
-  const playing = usePlayerSelect((p) => p.playing);
-  const isCurrent = playingContext === card.uri;
+  const isCurrent = usePlayerSelect((p) => p.contextUri === card.uri);
+  const isPlaying = usePlayerSelect((p) => p.contextUri === card.uri && p.playing);
   return (
     <div className="shortcut" onClick={() => nav.open(card.uri)} onContextMenu={cardMenuHandler(card, nav, openMenu)} title={card.title}>
       <Cover src={card.image} kind={card.kind} className="shortcut-cover" />
@@ -238,7 +237,7 @@ function Shortcut({ card }: { card: CardData }) {
       <PlayButton
         size={36}
         className="shortcut-play"
-        playing={isCurrent && playing}
+        playing={isPlaying}
         onClick={() => (isCurrent ? getPlayer().toggle() : play.context(card.uri).catch(toast))}
       />
     </div>
@@ -285,17 +284,23 @@ async function contextCard(uri: string): Promise<ContextCard> {
   };
 }
 
-/** The cards of these contexts as they arrive; null for one that failed to load. */
+/** The cards of these contexts, batched in one update once resolved; null for one that failed. */
 function useContextCards(uris: string[]): Map<string, ContextCard | null> {
   const [cards, setCards] = useState(() => new Map<string, ContextCard | null>());
   const key = uris.join(" ");
   useEffect(() => {
+    if (!uris.length) return;
     let live = true;
-    for (const uri of uris) {
-      contextCard(uri)
-        .then((c) => live && setCards((m) => new Map(m).set(uri, c)))
-        .catch(() => live && setCards((m) => new Map(m).set(uri, null)));
-    }
+    Promise.all(uris.map((uri) => contextCard(uri).then((c): [string, ContextCard | null] => [uri, c], (): [string, ContextCard | null] => [uri, null]))).then(
+      (entries) => {
+        if (!live) return;
+        setCards((prev) => {
+          const next = new Map(prev);
+          for (const [uri, card] of entries) next.set(uri, card);
+          return next;
+        });
+      },
+    );
     return () => {
       live = false;
     };

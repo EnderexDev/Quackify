@@ -31,8 +31,16 @@ type Raw = any;
 /** The source closest to `size` pixels wide; sources without a width count as large. */
 export function pickImage(sources: Raw, size = 300): string | null {
   if (!Array.isArray(sources) || sources.length === 0) return null;
-  const width = (s: Raw) => s.width ?? s.maxWidth ?? 640;
-  const best = [...sources].sort((a, b) => Math.abs(width(a) - size) - Math.abs(width(b) - size))[0];
+  let best = sources[0];
+  let bestDiff = Math.abs((best?.width ?? best?.maxWidth ?? 640) - size);
+  for (let i = 1; i < sources.length; i++) {
+    const s = sources[i];
+    const diff = Math.abs((s?.width ?? s?.maxWidth ?? 640) - size);
+    if (diff < bestDiff) {
+      best = s;
+      bestDiff = diff;
+    }
+  }
   return best?.url ?? null;
 }
 
@@ -59,17 +67,25 @@ function codePoint(n: number): string | null {
   return Number.isInteger(n) && n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : null;
 }
 
-/** Spotify descriptions carry HTML links and entities; the app shows plain text. */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  quot: '"',
+  apos: "'",
+  lt: "<",
+  gt: ">",
+  nbsp: " ",
+};
+
+/** Spotify descriptions carry HTML links and entities; the app shows plain text (single-pass decode). */
 export function plainText(html: string | null | undefined): string {
   if (!html) return "";
   return html
     .replace(/<[^>]*>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&#x([0-9a-f]+);/gi, (m, h) => codePoint(parseInt(h, 16)) ?? m)
-    .replace(/&#([0-9]+);/g, (m, d) => codePoint(Number(d)) ?? m)
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
+    .replace(/&(?:(amp|quot|apos|lt|gt|nbsp)|#x([0-9a-f]+)|#([0-9]+));/gi, (m, name, hex, dec) => {
+      if (name) return NAMED_ENTITIES[name.toLowerCase()] ?? m;
+      if (hex) return codePoint(parseInt(hex, 16)) ?? m;
+      return codePoint(Number(dec)) ?? m;
+    })
     .trim();
 }
 
@@ -393,11 +409,13 @@ function creatorOf(d: Raw): string {
 
 function colorOf(d: Raw): string | null {
   const rgb = d?.visualIdentity?.squareCoverImage?.extractedColorSet?.highContrast?.backgroundBase;
-  const hex = (n: number) => n.toString(16).padStart(2, "0");
+  const hex = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
+  const validRgb =
+    rgb && typeof rgb.red === "number" && typeof rgb.green === "number" && typeof rgb.blue === "number";
   return (
     d?.coverArt?.extractedColors?.colorDark?.hex ??
     d?.images?.items?.[0]?.extractedColors?.colorDark?.hex ??
-    (rgb ? `#${hex(rgb.red)}${hex(rgb.green)}${hex(rgb.blue)}` : null)
+    (validRgb ? `#${hex(rgb.red)}${hex(rgb.green)}${hex(rgb.blue)}` : null)
   );
 }
 

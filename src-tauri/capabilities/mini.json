@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mini",
+  "description": "Least-privilege capability for the mini player webview",
+  "webviews": ["mini"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/EnderexDev/Quackify/*" }
+      ]
+    },
+    "log:default"
+  ]
+}

@@ -11,7 +11,7 @@ import { useReducedMotion } from "../state/motion";
 import { useNav } from "../state/nav";
 import { t } from "../i18n";
 import { repeatLabel, usePlayerSelect, usePlayer, type NowPlaying } from "../state/player";
-import { cinemaAuto, cinemaFill, cinemaLyrics, lyricsSize, type LyricsSize } from "../state/prefs";
+import { cinemaFill, cinemaLyrics, lyricsSize, type LyricsSize } from "../state/prefs";
 import { toast } from "../state/toast";
 import { setCinema, toggleMini, useMiniOpen } from "../state/windows";
 import { formatDuration } from "../util/format";
@@ -33,7 +33,7 @@ import {
 } from "./icons";
 import { LikeButton } from "./LikeButton";
 import { openPlaylistPicker } from "./menus";
-import { useVolumeWheel, VolumePercent } from "./PlayerBar";
+import { useVolumeWheel, VolumePercent } from "./VolumeControls";
 import { ProgressBar } from "./ProgressBar";
 import { Slider } from "./Slider";
 
@@ -41,8 +41,6 @@ import { Slider } from "./Slider";
 const CALM_MS = 3000;
 /** What plays next shows in the song's last this many ms. */
 const UP_NEXT_MS = 20000;
-/** Without touching the app for this long while music plays, the cinema mode opens by itself. */
-const AUTO_MS = 5 * 60 * 1000;
 /** The sung line sits second from the top: one line before it shows. */
 const LINES_BEFORE = 1;
 /** The karaoke fill of the last line lasts at most this long (after it the song may go on bare). */
@@ -84,11 +82,26 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
   // Lyrics only when they follow the song: unsynced ones would sit still beside it.
   const withLyrics = lyricsOn && synced;
 
-  // Re-render a few times a second while playing, so the bar and the lyrics move.
+  // Re-render a few times a second while playing and visible, so the bar and the lyrics move.
   useEffect(() => {
     if (!p.playing) return;
-    const id = setInterval(() => tick((n) => n + 1), 200);
-    return () => clearInterval(id);
+    let id = 0;
+    const sync = () => {
+      if (id) {
+        window.clearInterval(id);
+        id = 0;
+      }
+      if (document.visibilityState === "visible") {
+        tick((n) => n + 1);
+        id = window.setInterval(() => tick((n) => n + 1), 200);
+      }
+    };
+    sync();
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      if (id) window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+    };
   }, [p.playing]);
 
   // The bar shows while the mouse moves, and while it is over the bar or a popup is open.
@@ -144,7 +157,7 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
   const reduced = useReducedMotion();
 
   // The lyrics slide: every line is there, and the column moves up so the line before the sung
-  // one sits at the top. Measured after each render, since a long line wraps to two.
+  // one sits at the top. Only re-measured when the active line, layout or lyrics change.
   const lyricsTrack = useRef<HTMLDivElement>(null);
   const [shift, setShift] = useState(0);
   useLayoutEffect(() => {
@@ -152,7 +165,7 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
     const top = lines?.[Math.max(0, active - LINES_BEFORE)] as HTMLElement | undefined;
     const next = top ? top.offsetTop : 0;
     if (next !== shift) setShift(next);
-  });
+  }, [active, withLyrics, size, l]);
 
   // The karaoke fill of the sung line: one CSS animation as long as the line, started where the
   // song is now. Set again when the line changes or the song pauses or plays, never while it runs
@@ -169,20 +182,23 @@ export function Cinema({ onQueue }: { onQueue: () => void }) {
   const songCol = useRef<HTMLElement>(null);
   useEffect(() => {
     if (reduced || !p.playing) return;
+    let coverEl = songCol.current?.querySelector<HTMLElement>(".cinema-cover") ?? null;
     const off = onMeter((f) => {
-      const el = songCol.current?.querySelector<HTMLElement>(".cinema-cover");
-      if (!el) return;
+      if (!coverEl || !coverEl.isConnected) {
+        coverEl = songCol.current?.querySelector<HTMLElement>(".cinema-cover") ?? null;
+      }
+      if (!coverEl) return;
       const n = Math.max(1, Math.round(f.bands.length / 6));
-      const low = f.bands.slice(0, n).reduce((a, b) => a + b, 0) / n;
-      const push = Math.max(0, (low - 0.45) / 0.55);
-      el.style.transform = push > 0 ? `scale(${(1 + push * 0.05).toFixed(4)})` : "";
+      let sum = 0;
+      for (let i = 0; i < n; i++) sum += f.bands[i];
+      const push = Math.max(0, (sum / n - 0.45) / 0.55);
+      coverEl.style.transform = push > 0 ? `scale(${(1 + push * 0.05).toFixed(4)})` : "";
     });
     return () => {
       off();
-      const el = songCol.current?.querySelector<HTMLElement>(".cinema-cover");
-      if (el) el.style.transform = "";
+      if (coverEl) coverEl.style.transform = "";
     };
-  }, [reduced, p.playing]);
+  }, [reduced, p.playing, song?.uri]);
 
   return (
     <div className={`cinema ${withLyrics ? "with-lyrics" : "centered"} ${calm ? "calm" : ""} ${p.playing ? "playing" : ""} size-${size}`} role="dialog" aria-label={t("Cinema mode")}>
@@ -386,8 +402,7 @@ function SongName({ t, meta }: { t: NowPlaying; meta: string }) {
 
 /** The next song in the queue, with its cover. */
 function UpNext({ show }: { show: boolean }) {
-  const p = usePlayer();
-  const uri = p.queue[0]?.uri ?? null;
+  const uri = usePlayerSelect((p) => p.queue[0]?.uri ?? null);
   const [next, setNext] = useState<NowPlaying | null>(null);
   useEffect(() => {
     setNext(null);
@@ -414,33 +429,4 @@ function UpNext({ show }: { show: boolean }) {
   );
 }
 
-/**
- * With the setting on, the cinema mode opens by itself after 5 minutes without touching the
- * app while music plays here in front of you (the window shown and focused).
- */
-export function useCinemaAuto(open: boolean) {
-  // Only whether it plays: this runs in the shell, which must not re-render on every player change.
-  const playing = usePlayerSelect((p) => p.playing);
-  const auto = cinemaAuto.use() === "on";
-  const armed = auto && playing && !open;
-  useEffect(() => {
-    if (!armed) return;
-    let timer = 0;
-    const arm = () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (document.visibilityState === "visible" && document.hasFocus()) setCinema(true);
-        else arm();
-      }, AUTO_MS);
-    };
-    arm();
-    const events = ["mousemove", "mousedown", "keydown", "wheel"] as const;
-    events.forEach((e) => window.addEventListener(e, arm, { passive: true }));
-    window.addEventListener("focus", arm);
-    return () => {
-      clearTimeout(timer);
-      events.forEach((e) => window.removeEventListener(e, arm));
-      window.removeEventListener("focus", arm);
-    };
-  }, [armed]);
-}
+export { useCinemaAuto } from "../state/cinemaAuto";

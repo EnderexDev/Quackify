@@ -2,6 +2,7 @@
 // keys), plus the actions they share with the tray menu. The controls live on their own thread:
 // the hub sends them what is playing, and their buttons come back as actions on the hub.
 use std::sync::mpsc::{channel, Sender};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
@@ -136,10 +137,11 @@ pub fn run(app: &AppHandle, action: Action) {
             Action::Next => hub.next().await,
             Action::Previous => hub.previous().await,
             Action::SeekBy(delta) => {
-                let at = hub.position_ms() as i64;
-                hub.seek((at + delta).max(0) as u32).await
+                let at = i64::try_from(hub.position_ms()).unwrap_or(i64::MAX);
+                let target = at.saturating_add(delta).clamp(0, i64::from(u32::MAX)) as u32;
+                hub.seek(target).await
             }
-            Action::SeekTo(ms) => hub.seek(ms as u32).await,
+            Action::SeekTo(ms) => hub.seek(ms.min(u64::from(u32::MAX)) as u32).await,
         };
         if let Err(e) = result {
             log::warn!("media: {e}");
@@ -147,18 +149,24 @@ pub fn run(app: &AppHandle, action: Action) {
     });
 }
 
+static LAST_TIP: Mutex<Option<String>> = Mutex::new(None);
+
 /// Shows `showing` in Windows (the media flyout and the taskbar thumbnail's buttons) and in the
 /// tray tooltip.
 pub fn publish(app: &AppHandle, showing: Option<Showing>) {
     #[cfg(windows)]
     crate::thumbbar::update(app, showing.as_ref().is_some_and(|s| s.playing), showing.is_some());
     if let Some(tray) = app.tray_by_id(crate::desktop::TRAY_ID) {
-        let tip = match &showing {
+        let tip: String = match &showing {
             // Windows cuts tray tooltips at 128 characters.
             Some(s) => format!("{} - {}", s.title, s.artist).chars().take(120).collect(),
             None => crate::variant::name(app),
         };
-        let _ = tray.set_tooltip(Some(tip));
+        let mut last = LAST_TIP.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_deref() != Some(tip.as_str()) {
+            let _ = tray.set_tooltip(Some(&tip));
+            *last = Some(tip);
+        }
     }
     if let Some(media) = app.try_state::<Media>() {
         media.update(showing);

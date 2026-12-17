@@ -7,15 +7,33 @@ export type Pref<T extends string> = { get: () => T; set: (v: T) => void; use: (
 /** A choice among `values`, saved under `key`; the default is not saved. */
 function pref<T extends string>(key: string, values: readonly T[], fallback: T): Pref<T> {
   const listeners = new Set<() => void>();
-  const saved = localStorage.getItem(key) as T | null;
-  let current: T = saved && values.includes(saved) ? saved : fallback;
+  const read = (): T => {
+    try {
+      const saved = localStorage.getItem(key) as T | null;
+      return saved && values.includes(saved) ? saved : fallback;
+    } catch {
+      return fallback;
+    }
+  };
+  let current: T = read();
   const get = () => current;
+  window.addEventListener("storage", (e) => {
+    if (e.key !== key && e.key !== null) return;
+    const next = read();
+    if (next === current) return;
+    current = next;
+    listeners.forEach((f) => f());
+  });
   return {
     get,
     set: (v) => {
       current = v;
-      if (v === fallback) localStorage.removeItem(key);
-      else localStorage.setItem(key, v);
+      try {
+        if (v === fallback) localStorage.removeItem(key);
+        else localStorage.setItem(key, v);
+      } catch {
+        // Storage full or unavailable.
+      }
       listeners.forEach((f) => f());
     },
     use: () =>

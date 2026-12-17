@@ -29,12 +29,14 @@ export function Setup() {
   const started = useRef(false);
 
   useEffect(() => {
-    invoke<Info>("setup_info").then((i) => {
-      setInfo(i);
-      setDir(i.dir);
-      setVersion(i.version);
-      if (i.mode === "update") update();
-    });
+    invoke<Info>("setup_info")
+      .then((i) => {
+        setInfo(i);
+        setDir(i.dir);
+        setVersion(i.version);
+        if (i.mode === "update") update();
+      })
+      .catch((e) => setStage({ kind: "error", message: String(e) }));
   }, []);
 
   const update = async () => {
@@ -57,13 +59,18 @@ export function Setup() {
     }
   };
 
+  const installing = useRef(false);
   const install = async () => {
+    if (installing.current) return;
+    installing.current = true;
     setStage({ kind: "installing" });
     try {
       await invoke("setup_install", { dir, desktop });
       setStage({ kind: "done" });
     } catch (e) {
       setStage({ kind: "error", message: String(e) });
+    } finally {
+      installing.current = false;
     }
   };
 
@@ -75,7 +82,7 @@ export function Setup() {
     setInfo((i) => i && { ...i, installed });
   };
 
-  const open = () => invoke("setup_launch", { dir }).catch((e) => setStage({ kind: "error", message: String(e) }));
+  const open = () => invoke("setup_launch").catch((e) => setStage({ kind: "error", message: String(e) }));
 
   if (!info) return <div className="setup" />;
   const updating = info.mode === "update";

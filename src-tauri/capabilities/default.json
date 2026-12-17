@@ -1,11 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Capability for the main window, the mini player and the tray menu",
-  "windows": ["main", "mini", "tray"],
+  "description": "Capability for the main webview only (excludes the web-player child webview)",
+  "webviews": ["main"],
   "permissions": [
     "core:default",
-    "opener:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        { "url": "https://github.com/EnderexDev/Quackify/*" }
+      ]
+    },
     "core:window:allow-set-fullscreen",
     "core:window:allow-start-dragging",
     "updater:default",

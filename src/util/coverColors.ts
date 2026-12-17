@@ -11,11 +11,12 @@ export const GRAPHITE: CoverColors = { base: "hsl(240 6% 18%)", glow: "hsl(240 5
 const CACHE_MAX = 200;
 const cache = new Map<string, Promise<CoverColors>>();
 
-/** Cached by image URL; never rejects (an unreadable image gives graphite). */
+/** Cached by image URL; never rejects (an unreadable image gives graphite, without caching failures). */
 export function coverColors(url: string): Promise<CoverColors> {
   let hit = cache.get(url);
   if (!hit) {
     hit = read(url).catch((e) => {
+      if (cache.get(url) === hit) cache.delete(url);
       console.warn("cover colours not read", url, e);
       return GRAPHITE;
     });
@@ -73,20 +74,34 @@ function luminance({ h, s, l }: Hsl): number {
  */
 const MAX_LUMINANCE = 0.12;
 const capped = (c: Hsl): Hsl => {
-  let l = c.l;
-  while (l > 0 && luminance({ ...c, l }) > MAX_LUMINANCE) l -= 0.005;
-  return { ...c, l };
+  if (luminance(c) <= MAX_LUMINANCE) return c;
+  let lo = 0;
+  let hi = c.l;
+  for (let i = 0; i < 8; i++) {
+    const mid = (lo + hi) * 0.5;
+    if (luminance({ ...c, l: mid }) > MAX_LUMINANCE) hi = mid;
+    else lo = mid;
+  }
+  return { ...c, l: lo };
 };
 
 const hueGap = (a: number, b: number) => Math.min(Math.abs(a - b), 360 - Math.abs(a - b));
 
-async function read(url: string): Promise<CoverColors> {
-  const img = await load(url);
+let scratchCtx: CanvasRenderingContext2D | null = null;
+function getScratchCtx(): CanvasRenderingContext2D | null {
+  if (scratchCtx) return scratchCtx;
   const canvas = document.createElement("canvas");
   canvas.width = SIZE;
   canvas.height = SIZE;
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  scratchCtx = canvas.getContext("2d", { willReadFrequently: true });
+  return scratchCtx;
+}
+
+async function read(url: string): Promise<CoverColors> {
+  const img = await load(url);
+  const ctx = getScratchCtx();
   if (!ctx) return GRAPHITE;
+  ctx.clearRect(0, 0, SIZE, SIZE);
   ctx.drawImage(img, 0, 0, SIZE, SIZE);
   const px = ctx.getImageData(0, 0, SIZE, SIZE).data;
 

@@ -43,11 +43,14 @@ function set(next: Jam | null) {
 
 function schedule() {
   if (timer) clearTimeout(timer);
-  timer = listeners.size ? setTimeout(read, jam ? IN_JAM_MS : NO_JAM_MS) : null;
+  timer =
+    listeners.size && document.visibilityState === "visible"
+      ? setTimeout(read, jam ? IN_JAM_MS : NO_JAM_MS)
+      : null;
 }
 
 async function read() {
-  if (changing) return;
+  if (changing || document.visibilityState !== "visible") return;
   const mine = ++generation;
   try {
     const next = await invoke<Jam | null>("jam_current");
@@ -58,8 +61,22 @@ async function read() {
   if (mine === generation) schedule();
 }
 
-// Back to the window: read at once instead of waiting for the next round.
-document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && listeners.size && read());
+// Pause polling while hidden; back to the window reads at once instead of waiting for the next round.
+document.addEventListener("visibilitychange", () => {
+  if (!listeners.size) return;
+  if (document.visibilityState === "visible") read();
+  else schedule();
+});
+
+/** Drops the cached Jam state (used on logout or account switch). */
+export function clearJam() {
+  generation++;
+  if (timer) {
+    clearTimeout(timer);
+    timer = null;
+  }
+  set(null);
+}
 
 function subscribe(f: () => void) {
   listeners.add(f);

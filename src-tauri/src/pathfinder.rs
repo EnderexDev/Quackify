@@ -7,11 +7,14 @@
 // player bundle, saved, and the query is retried once.
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 use librespot_core::session::Session;
 use regex::Regex;
 use serde_json::{json, Value};
 use tokio::sync::{Mutex, RwLock};
+use tokio::task::JoinSet;
 
 const ENDPOINT: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 const WEB_PLAYER: &str = "https://open.spotify.com/";
@@ -90,8 +93,13 @@ impl Pathfinder {
         {
             hashes.extend(saved);
         }
+        let http = reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            http: reqwest::Client::new(),
+            http,
             hashes: RwLock::new(hashes),
             refreshing: Mutex::new(()),
             file,
@@ -101,6 +109,10 @@ impl Pathfinder {
     /// `locale` ("pt-BR") goes in Accept-Language, as the web player sends it: the Home section
     /// titles and other text Spotify writes come back in that language.
     pub async fn query(&self, session: &Session, op: &str, variables: Value, locale: Option<&str>) -> Result<Value, String> {
+        if !valid_op(op) {
+            return Err(format!("invalid operation name: {op}"));
+        }
+        let locale = locale.filter(|l| valid_locale(l));
         // An operation this build does not know yet may exist in the live web player.
         let hash = match self.hash(op).await {
             Ok(h) => h,
@@ -165,14 +177,14 @@ impl Pathfinder {
         if status.as_u16() == 412 {
             return Ok(Sent::StaleHash);
         }
-        let body: Value = res.json().await.map_err(|e| format!("{op}: {status}: {e}"))?;
+        let mut body: Value = res.json().await.map_err(|e| format!("{op}: {status}: {e}"))?;
         if !status.is_success() {
             return Err(format!("{op}: {status}"));
         }
         if body["data"].is_null() {
             return Err(format!("{op}: {}", body["errors"]));
         }
-        Ok(Sent::Ok(body["data"].clone()))
+        Ok(Sent::Ok(body["data"].take()))
     }
 
     /// Re-reads every operation hash from the live web player. `stale` is the hash that just
@@ -186,19 +198,26 @@ impl Pathfinder {
         if !found.contains_key(op) {
             return Err(format!("{op}: not found in the current web player"));
         }
-        let mut hashes = self.hashes.write().await;
-        hashes.extend(found);
-        if let Some(file) = &self.file {
-            if let Ok(s) = serde_json::to_string_pretty(&*hashes) {
-                let _ = std::fs::write(file, s);
-            }
+        let serialized = {
+            let mut hashes = self.hashes.write().await;
+            hashes.extend(found);
+            self.file.as_ref().and_then(|_| serde_json::to_string_pretty(&*hashes).ok())
+        };
+        if let (Some(file), Some(json)) = (self.file.clone(), serialized) {
+            let _ = tokio::task::spawn_blocking(move || {
+                let tmp = file.with_extension("json.tmp");
+                if std::fs::write(&tmp, json).is_ok() {
+                    let _ = std::fs::rename(&tmp, &file);
+                }
+            })
+            .await;
         }
         Ok(())
     }
 
     async fn read_web_player(&self) -> Result<HashMap<String, String>, String> {
-        let get = |url: String| async move {
-            self.http
+        let fetch_text = |client: reqwest::Client, url: String| async move {
+            client
                 .get(&url)
                 .header("user-agent", USER_AGENT)
                 .send()
@@ -209,23 +228,39 @@ impl Pathfinder {
                 .await
                 .map_err(|e| format!("{url}: {e}"))
         };
-        let page = get(WEB_PLAYER.to_string()).await?;
-        let main = Regex::new(r"web-player/(web-player\.[0-9a-f]+\.js)")
-            .unwrap()
+        let page = fetch_text(self.http.clone(), WEB_PLAYER.to_string()).await?;
+        static MAIN_RE: OnceLock<Regex> = OnceLock::new();
+        let main = MAIN_RE
+            .get_or_init(|| Regex::new(r"web-player/(web-player\.[0-9a-f]+\.js)").unwrap())
             .captures(&page)
             .map(|c| c[1].to_string())
             .ok_or("web player bundle not found")?;
-        let bundle = get(format!("{CDN}{main}")).await?;
+        let bundle = fetch_text(self.http.clone(), format!("{CDN}{main}")).await?;
         let mut hashes = extract_hashes(&bundle);
         let chunks: std::collections::BTreeSet<String> =
             ROUTE_WORDS.iter().flat_map(|w| route_chunks(&bundle, w)).collect();
+        let mut set = JoinSet::new();
         for chunk in chunks {
-            if let Ok(js) = get(format!("{CDN}{chunk}")).await {
+            let client = self.http.clone();
+            set.spawn(async move { fetch_text(client, format!("{CDN}{chunk}")).await });
+        }
+        while let Some(joined) = set.join_next().await {
+            if let Ok(Ok(js)) = joined {
                 hashes.extend(extract_hashes(&js));
             }
         }
         Ok(hashes)
     }
+}
+
+fn valid_op(op: &str) -> bool {
+    !op.is_empty() && op.len() <= 80 && op.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn valid_locale(locale: &str) -> bool {
+    !locale.is_empty()
+        && locale.len() <= 32
+        && locale.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ',' | ';' | '=' | '.' | ' '))
 }
 
 enum Sent {
@@ -234,26 +269,34 @@ enum Sent {
 }
 
 fn extract_hashes(js: &str) -> HashMap<String, String> {
-    Regex::new(r#""(\w+)","(?:query|mutation)","([0-9a-f]{64})""#)
-        .unwrap()
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#""(\w+)","(?:query|mutation)","([0-9a-f]{64})""#).unwrap())
         .captures_iter(js)
         .map(|c| (c[1].to_string(), c[2].to_string()))
         .collect()
 }
 
 /// File names of the webpack chunks whose name contains `word`, from the bundle's two maps
-/// (`id:"name"` and `id:"contenthash"`).
+/// (`id:"name"` and `id:"contenthash"`), built in two linear passes instead of a regex per chunk.
 fn route_chunks(bundle: &str, word: &str) -> Vec<String> {
-    let names = Regex::new(r#"[{,](\d+):"([\w-]+)""#).unwrap();
+    static NAMES_RE: OnceLock<Regex> = OnceLock::new();
+    static HASHES_RE: OnceLock<Regex> = OnceLock::new();
+    let names_re = NAMES_RE.get_or_init(|| Regex::new(r#"[{,](\d+):"([\w-]+)""#).unwrap());
+    let hashes_re = HASHES_RE.get_or_init(|| Regex::new(r#"[{,](\d+):"([0-9a-f]{8})""#).unwrap());
+    let mut hash_by_id: HashMap<&str, &str> = HashMap::new();
+    for c in hashes_re.captures_iter(bundle) {
+        if let (Some(id), Some(hash)) = (c.get(1), c.get(2)) {
+            hash_by_id.entry(id.as_str()).or_insert(hash.as_str());
+        }
+    }
     let mut out = vec![];
-    for c in names.captures_iter(bundle) {
+    for c in names_re.captures_iter(bundle) {
         let (id, name) = (&c[1], &c[2]);
         if !name.contains(word) || name.chars().all(|ch| ch.is_ascii_hexdigit()) {
             continue;
         }
-        let hash = Regex::new(&format!(r#"[{{,]{id}:"([0-9a-f]{{8}})""#)).unwrap();
-        if let Some(h) = hash.captures(bundle) {
-            out.push(format!("{name}.{}.js", &h[1]));
+        if let Some(h) = hash_by_id.get(id) {
+            out.push(format!("{name}.{h}.js"));
         }
     }
     out.sort();
@@ -290,5 +333,17 @@ mod tests {
             route_chunks(bundle, "search"),
             vec!["xpui-routes-recent-searches.90a401e7.js", "xpui-routes-search.0bd78592.js"]
         );
+    }
+
+    #[test]
+    fn validates_op_and_locale() {
+        assert!(valid_op("home"));
+        assert!(valid_op("queryShowMetadataV2"));
+        assert!(!valid_op(""));
+        assert!(!valid_op("../evil"));
+        assert!(!valid_op("home\r\nX-Inject: 1"));
+        assert!(valid_locale("pt-BR"));
+        assert!(valid_locale("en-US,en;q=0.9"));
+        assert!(!valid_locale("pt-BR\r\nX-Bad: 1"));
     }
 }

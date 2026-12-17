@@ -41,7 +41,7 @@ const PLAYED = "rgba(255, 255, 255, 0.95)";
 const AHEAD = "rgba(255, 255, 255, 0.32)";
 
 /** `version` goes up with every change to `bins`, so the drawing knows when to redraw. */
-type Wave = { uri: string; bins: Float32Array; weight: Float32Array; dirty: boolean; version: number };
+type Wave = { uri: string; bins: Float32Array; weight: Float32Array; dirty: boolean; version: number; topVersion: number; top: number };
 
 export function ProgressBar({
   uri,
@@ -86,7 +86,7 @@ export function ProgressBar({
       return;
     }
     const { bins, full } = loadWave(uri);
-    const w: Wave = { uri, bins, weight: bins.map((v) => (v > 0 ? WAVE_SAVED_WEIGHT : 0)), dirty: false, version: 0 };
+    const w: Wave = { uri, bins, weight: bins.map((v) => (v > 0 ? WAVE_SAVED_WEIGHT : 0)), dirty: false, version: 0, topVersion: -1, top: 0 };
     wave.current = w;
     let whole = full;
     if (!whole && uri.startsWith("spotify:track:"))
@@ -111,7 +111,9 @@ export function ProgressBar({
     const off = onMeter((f) => {
       const { position, duration, playing } = live.current;
       if (whole || !playing || !duration || f.rms <= 0) return;
-      const i = Math.min(WAVE_BINS - 1, Math.floor((position() / duration) * WAVE_BINS));
+      const ratio = position() / duration;
+      if (!Number.isFinite(ratio)) return;
+      const i = Math.max(0, Math.min(WAVE_BINS - 1, Math.floor(ratio * WAVE_BINS)));
       // Music sits between about -36 and -6 dB; the drawing stretches each song to its own range.
       const v = level(f.rms, -36, -6);
       const n = Math.min(w.weight[i], WAVE_MAX_WEIGHT);
@@ -141,7 +143,7 @@ export function ProgressBar({
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
     let heights = new Float32Array(0);
-    const range = { lo: new Float32Array(0), hi: new Float32Array(0) };
+    const range = { lo: new Float32Array(0), hi: new Float32Array(0), out: new Float32Array(0) };
     let sounding = false;
     // What the canvas shows now: a Wave frame's inputs, or "idle" for a cleared Live bar.
     let shown = "";
@@ -169,7 +171,7 @@ export function ProgressBar({
           shown = inputs;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
-          drawWave(ctx, w, h, played, wv?.bins ?? null);
+          drawWave(ctx, w, h, played, wv);
         }
         return playing;
       }
@@ -243,44 +245,83 @@ const WAVE_CURVE = 1.5;
 /** Wave: the shortest heard bar, as a share of the height (an unheard one is a 2 px stub); only near silence gets it. */
 const WAVE_MIN = 0.15;
 
+function waveTop(wv: Wave | null): number {
+  if (!wv) return 0;
+  if (wv.topVersion === wv.version) return wv.top;
+  const heard: number[] = [];
+  for (let i = 0; i < wv.bins.length; i++) {
+    const v = wv.bins[i];
+    if (v > 0) heard.push(v);
+  }
+  heard.sort((a, b) => a - b);
+  wv.top = heard.length ? heard[Math.min(heard.length - 1, Math.floor(heard.length * 0.98))] : 0;
+  wv.topVersion = wv.version;
+  return wv.top;
+}
+
 /**
  * Thin bars as tall as the song is loud there, in decibels under the song's own loudest (its
  * 2% loudest stretch), with a curve that spreads out the top: a loud master varies a dB or two
  * after its intro, and that still shows, while a quieter intro stays near half the height
  * rather than vanishing. A short stub where it has not been heard yet.
  */
-function drawWave(ctx: CanvasRenderingContext2D, w: number, h: number, played: number, bins: Float32Array | null) {
-  const heard = bins ? Array.from(bins).filter((v) => v > 0).sort((a, b) => a - b) : [];
-  const top = heard.length ? heard[Math.min(heard.length - 1, Math.floor(heard.length * 0.98))] : 0;
+function drawWave(ctx: CanvasRenderingContext2D, w: number, h: number, played: number, wv: Wave | null) {
+  const bins = wv?.bins ?? null;
+  const top = waveTop(wv);
   const step = w / WAVE_BINS;
   const bar = Math.max(1.5, step * 0.5);
   const mid = h / 2;
-  for (let i = 0; i < WAVE_BINS; i++) {
-    const v = bins ? bins[i] : 0;
-    let bh = 2;
-    if (v > 0) {
-      const t = Math.min(1, Math.max(0, (v - (top - WAVE_RANGE)) / WAVE_RANGE));
-      bh = Math.max(3, Math.max(WAVE_MIN, Math.pow(t, WAVE_CURVE)) * (h - 2));
+  const halfBar = bar / 2;
+  // Batch played and ahead bars into two fills instead of 120 separate beginPath/fill calls.
+  for (let pass = 0; pass < 2; pass++) {
+    const wantPlayed = pass === 0;
+    ctx.beginPath();
+    for (let i = 0; i < WAVE_BINS; i++) {
+      const x = i * step + (step - bar) / 2;
+      if ((x + halfBar <= played) !== wantPlayed) continue;
+      const v = bins ? bins[i] : 0;
+      let bh = 2;
+      if (v > 0) {
+        const t = Math.min(1, Math.max(0, (v - (top - WAVE_RANGE)) / WAVE_RANGE));
+        bh = Math.max(3, Math.max(WAVE_MIN, Math.pow(t, WAVE_CURVE)) * (h - 2));
+      }
+      ctx.roundRect(x, mid - bh / 2, bar, bh, Math.min(halfBar, bh / 2));
     }
-    const x = i * step + (step - bar) / 2;
-    ctx.fillStyle = x + bar / 2 <= played ? PLAYED : AHEAD;
-    roundBar(ctx, x, mid - bh / 2, bar, bh);
+    ctx.fillStyle = wantPlayed ? PLAYED : AHEAD;
+    ctx.fill();
   }
 }
 
 /** Each band as 0 to 1 between its own recent quietest and loudest; null without sound. */
-function normalize(bands: number[] | null, range: { lo: Float32Array; hi: Float32Array }, ticks: number): number[] | null {
-  if (!bands || !bands.some((b) => b > 0)) return null;
+function normalize(
+  bands: number[] | null,
+  range: { lo: Float32Array; hi: Float32Array; out: Float32Array },
+  ticks: number,
+): Float32Array | null {
+  if (!bands) return null;
+  let any = false;
+  for (let i = 0; i < bands.length; i++) {
+    if (bands[i] > 0) {
+      any = true;
+      break;
+    }
+  }
+  if (!any) return null;
   if (range.lo.length !== bands.length) {
     range.lo = Float32Array.from(bands, (b) => Math.max(0, b - 0.1));
     range.hi = Float32Array.from(bands, (b) => b + 0.1);
+    range.out = new Float32Array(bands.length);
   }
-  return bands.map((b, i) => {
-    range.lo[i] = Math.min(b, range.lo[i] + LIVE_ADAPT * ticks);
-    range.hi[i] = Math.max(b, range.hi[i] - LIVE_ADAPT * ticks);
-    if (range.hi[i] < LIVE_QUIET) return 0;
-    return Math.min(1, Math.max(0, (b - range.lo[i]) / Math.max(0.12, range.hi[i] - range.lo[i])));
-  });
+  const adapt = LIVE_ADAPT * ticks;
+  for (let i = 0; i < bands.length; i++) {
+    const b = bands[i];
+    const lo = Math.min(b, range.lo[i] + adapt);
+    const hi = Math.max(b, range.hi[i] - adapt);
+    range.lo[i] = lo;
+    range.hi[i] = hi;
+    range.out[i] = hi < LIVE_QUIET ? 0 : Math.min(1, Math.max(0, (b - lo) / Math.max(0.12, hi - lo)));
+  }
+  return range.out;
 }
 
 /**
@@ -294,16 +335,27 @@ function drawLive(
   h: number,
   played: number,
   heights: Float32Array,
-  bands: number[] | null,
+  bands: Float32Array | null,
   /** 60ths of a second since the last frame. */
   ticks: number,
 ): boolean {
   const half = heights.length;
   const step = w / (half * 2);
   const bar = Math.max(1.5, Math.min(2.5, step * 0.45));
+  const halfBar = bar / 2;
   const mid = h / 2;
   const dot = 2.5 / (h - 2);
-  const sound = !!bands && bands.some((b) => b > 0);
+  let sound = false;
+  if (bands) {
+    for (let i = 0; i < bands.length; i++) {
+      if (bands[i] > 0) {
+        sound = true;
+        break;
+      }
+    }
+  }
+  const fall = Math.pow(LIVE_FALL, ticks);
+  let anyTall = sound;
   for (let k = 0; k < half; k++) {
     const d = k / (half - 1);
     let target = 0;
@@ -313,30 +365,40 @@ function drawLive(
       const raw = bands![a] + (bands![Math.min(a + 1, bands!.length - 1)] - bands![a]) * (at - a);
       target = (0.1 + 0.9 * Math.pow(raw, 1.4)) * (1 - 0.5 * d * d);
     }
-    heights[k] = Math.max(target, heights[k] * Math.pow(LIVE_FALL, ticks));
+    const next = Math.max(target, heights[k] * fall);
+    heights[k] = next;
+    if (next >= 0.01) anyTall = true;
   }
-  if (!sound && heights.every((v) => v < 0.01)) return false;
-  for (let k = 0; k < half; k++) {
-    const bh = Math.max(dot, heights[k]) * (h - 2);
-    for (const x0 of [w / 2 - (k + 1) * step, w / 2 + k * step]) {
-      const x = x0 + (step - bar) / 2;
-      ctx.fillStyle = x + bar / 2 <= played ? PLAYED : AHEAD;
-      roundBar(ctx, x, mid - bh / 2, bar, bh);
+  if (!anyTall) return false;
+  const center = w / 2;
+  const offset = (step - bar) / 2;
+  for (let pass = 0; pass < 2; pass++) {
+    const wantPlayed = pass === 0;
+    ctx.beginPath();
+    for (let k = 0; k < half; k++) {
+      const bh = Math.max(dot, heights[k]) * (h - 2);
+      const r = Math.min(halfBar, bh / 2);
+      const y = mid - bh / 2;
+      const xLeft = center - (k + 1) * step + offset;
+      if ((xLeft + halfBar <= played) === wantPlayed) ctx.roundRect(xLeft, y, bar, bh, r);
+      const xRight = center + k * step + offset;
+      if ((xRight + halfBar <= played) === wantPlayed) ctx.roundRect(xRight, y, bar, bh, r);
     }
+    ctx.fillStyle = wantPlayed ? PLAYED : AHEAD;
+    ctx.fill();
   }
   return true;
-}
-
-function roundBar(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
-  ctx.beginPath();
-  ctx.roundRect(x, y, w, h, Math.min(w / 2, h / 2));
-  ctx.fill();
 }
 
 /** A waveform saved as one base-36 digit per bar; a song played again moves to the front of the kept ones. */
 export function loadWave(uri: string): { bins: Float32Array; full: boolean } {
   const bins = new Float32Array(WAVE_BINS);
-  let saved = localStorage.getItem(WAVE_PREFIX + uri);
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(WAVE_PREFIX + uri);
+  } catch {
+    return { bins, full: false };
+  }
   const full = !!saved?.startsWith(WAVE_FULL);
   if (full) saved = saved!.slice(WAVE_FULL.length);
   if (saved && saved.length === WAVE_BINS) {
@@ -361,11 +423,12 @@ function saveWave(uri: string, bins: Float32Array, full = false) {
 function keepRecent(uri: string) {
   let index: string[] = [];
   try {
-    index = JSON.parse(localStorage.getItem(WAVE_INDEX) ?? "[]");
+    const parsed = JSON.parse(localStorage.getItem(WAVE_INDEX) ?? "[]");
+    if (Array.isArray(parsed)) index = parsed.filter((u): u is string => typeof u === "string");
   } catch {}
   index = [uri, ...index.filter((u) => u !== uri)];
-  for (const old of index.splice(WAVE_KEEP)) localStorage.removeItem(WAVE_PREFIX + old);
   try {
+    for (const old of index.splice(WAVE_KEEP)) localStorage.removeItem(WAVE_PREFIX + old);
     localStorage.setItem(WAVE_INDEX, JSON.stringify(index));
   } catch {}
 }

@@ -5,6 +5,7 @@ import { areSaved } from "../api/library";
 import { cardOf, play, recentSearches, removeRecentSearches, saveRecentSearch, search } from "../api/spotify";
 import type { Card, SearchResults, Track } from "../api/types";
 import { useNav } from "../state/nav";
+import { OPEN_PALETTE_EVENT, type PaletteCommand } from "../state/palette";
 import { notify, toast  } from "../state/toast";
 import { t } from "../i18n";
 import { formatDuration } from "../util/format";
@@ -42,10 +43,7 @@ type Results = { term: string; cards: Card[]; tracks: Track[]; target: string | 
 /** A Spotify link, short links included: it is opened, not searched for. */
 const isLink = (text: string) => !!linkToUri(text) || isShortLink(text);
 
-export type PaletteCommand = { label: string; keys?: string; run: () => void };
-
-/** Fired by a page to open the palette (an empty playlist's "Find songs"). */
-export const OPEN_PALETTE_EVENT = "quackify:open-palette";
+export { OPEN_PALETTE_EVENT, type PaletteCommand };
 
 /** "Album · The Mallards", "Song · Lua Teal · 2:57". */
 function describe(card: Card): string {

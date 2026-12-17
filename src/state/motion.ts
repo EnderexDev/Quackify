@@ -9,7 +9,15 @@ const KEY = "reduceMotion";
 const query = window.matchMedia("(prefers-reduced-motion: reduce)");
 const listeners = new Set<() => void>();
 
-let choice: Motion = localStorage.getItem(KEY) === "on" ? "on" : "system";
+function read(): Motion {
+  try {
+    return localStorage.getItem(KEY) === "on" ? "on" : "system";
+  } catch {
+    return "system";
+  }
+}
+
+let choice: Motion = read();
 
 /** Whether animations are reduced now, by the choice here or by Windows. */
 export const reducedMotion = () => choice === "on" || query.matches;
@@ -21,11 +29,22 @@ function apply() {
 
 apply();
 query.addEventListener("change", apply);
+window.addEventListener("storage", (e) => {
+  if (e.key !== KEY && e.key !== null) return;
+  const next = read();
+  if (next === choice) return;
+  choice = next;
+  apply();
+});
 
 export function setMotion(m: Motion) {
   choice = m;
-  if (m === "system") localStorage.removeItem(KEY);
-  else localStorage.setItem(KEY, m);
+  try {
+    if (m === "system") localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, m);
+  } catch {
+    // Storage full or unavailable.
+  }
   apply();
 }
 

@@ -149,7 +149,20 @@ Object.assign(window, {
 
 export function getCurrentWindow() {
   const ok = async () => {};
-  return { label: "main", startDragging: ok, setFullscreen: ok, isFullscreen: async () => false, listen: async () => () => {} };
+  const off = async () => () => {};
+  return {
+    label: "main",
+    startDragging: ok,
+    startResizeDragging: ok,
+    minimize: ok,
+    toggleMaximize: ok,
+    close: ok,
+    setFullscreen: ok,
+    isFullscreen: async () => false,
+    isMaximized: async () => false,
+    onResized: off,
+    listen: off,
+  };
 }
 
 /** What the updater plugin imports; the bench never checks for updates. */

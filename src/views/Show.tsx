@@ -12,7 +12,7 @@ import { copy, followMenu, webLink } from "../components/menus";
 import { PlayButton } from "../components/PlayButton";
 import { useNav } from "../state/nav";
 import { useSaved } from "../state/saved";
-import { usePlayer } from "../state/player";
+import { usePlayerNow, usePlayerSelect } from "../state/player";
 import { notify, toast  } from "../state/toast";
 import { formatCount, formatLength } from "../util/format";
 import { useAsync } from "../util/useAsync";
@@ -36,7 +36,9 @@ const matches = (e: Episode, filter: EpisodeFilter, text: string, playedMs = e.p
   (!text || e.name.toLowerCase().includes(text) || e.description.toLowerCase().includes(text));
 
 export function ShowView({ uri }: { uri: string }) {
-  const player = usePlayer();
+  const getPlayer = usePlayerNow();
+  const isCurrent = usePlayerSelect((p) => p.contextUri === uri);
+  const isPlaying = usePlayerSelect((p) => p.contextUri === uri && p.playing);
   const openMenu = useContextMenu();
   const [following] = useSaved(uri);
   const [filter, setFilter] = useState<EpisodeFilter>("all");
@@ -45,9 +47,8 @@ export function ShowView({ uri }: { uri: string }) {
   if (error) return <Failed error={error} onRetry={retry} />;
   if (loading || !data) return <Loading />;
   const [s, first] = data;
-  const isCurrent = player.contextUri === uri;
   // The show's context starts with the newest episode, as Spotify does.
-  const playShow = () => (isCurrent ? player.toggle() : play.context(uri).catch(toast));
+  const playShow = () => (isCurrent ? getPlayer().toggle() : play.context(uri).catch(toast));
 
   return (
     <div className="page collection show" style={{ ["--tint" as string]: s.color ?? "#3a3a3a" }}>
@@ -70,7 +71,7 @@ export function ShowView({ uri }: { uri: string }) {
         more={{ label: t("More options for {name}", { name: s.name }), onClick: (e) => openMenu(e, followMenu(uri, following)) }}
         actions={
           <>
-            <PlayButton size={56} playing={isCurrent && player.playing} onClick={playShow} />
+            <PlayButton size={56} playing={isPlaying} onClick={playShow} />
             <SaveButton uri={uri} kind="show" />
           </>
         }
@@ -116,8 +117,7 @@ function Episodes({ showUri, first, filter, text }: { showUri: string; first: Ep
   const [failed, setFailed] = useState(false);
   const sentinel = useRef<HTMLDivElement>(null);
   const loadingMore = useRef(false);
-  const player = usePlayer();
-  const playingUri = player.track?.uri;
+  const playingUri = usePlayerSelect((p) => p.track?.uri);
   // The one playing has started, whatever the page loaded with.
   const shown = episodes.filter((e) => matches(e, filter, text, e.uri === playingUri ? Math.max(e.playedMs, 1) : e.playedMs));
 
@@ -193,15 +193,16 @@ function episodeMenu(e: Episode, playThis: () => void, nav: ReturnType<typeof us
 
 function EpisodeRow({ episode: e, contextUri }: { episode: Episode; contextUri: string }) {
   const nav = useNav();
-  const player = usePlayer();
+  const getPlayer = usePlayerNow();
+  const isCurrent = usePlayerSelect((p) => p.track?.uri === e.uri);
+  const isPlaying = usePlayerSelect((p) => p.track?.uri === e.uri && p.playing);
   const openMenu = useContextMenu();
-  const isCurrent = player.track?.uri === e.uri;
-  const at = isCurrent ? player.position() : e.playedMs;
+  const at = isCurrent ? getPlayer().position() : e.playedMs;
   const halfway = !e.finished && at > 0 && e.durationMs > at;
   const age = e.released ? Date.now() - new Date(e.released).getTime() : -1;
   const isNew = !e.finished && e.playedMs === 0 && age >= 0 && age < NEW_MS;
-  const playThis = () => (isCurrent ? player.toggle() : play.context(contextUri, e.uri).catch(toast));
-  const menu = episodeMenu(e, playThis, nav, isCurrent && player.playing);
+  const playThis = () => (isCurrent ? getPlayer().toggle() : play.context(contextUri, e.uri).catch(toast));
+  const menu = episodeMenu(e, playThis, nav, isPlaying);
 
   return (
     <div
@@ -242,8 +243,8 @@ function EpisodeRow({ episode: e, contextUri }: { episode: Episode; contextUri: 
         <button className="icon-btn" aria-label={t("More options for {name}", { name: e.name })} title={t("More options")} onClick={(ev) => openMenu(ev, menu)}>
           <MoreIcon size={18} />
         </button>
-        <button className={`episode-play ${isCurrent ? "on" : ""}`} aria-label={isCurrent && player.playing ? t("Pause") : t("Play")} onClick={playThis}>
-          {isCurrent && player.playing ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
+        <button className={`episode-play ${isCurrent ? "on" : ""}`} aria-label={isPlaying ? t("Pause") : t("Play")} onClick={playThis}>
+          {isPlaying ? <PauseIcon size={16} /> : <PlayIcon size={16} />}
         </button>
       </div>
     </div>
@@ -252,15 +253,16 @@ function EpisodeRow({ episode: e, contextUri }: { episode: Episode; contextUri: 
 
 export function EpisodeView({ uri }: { uri: string }) {
   const nav = useNav();
-  const player = usePlayer();
+  const getPlayer = usePlayerNow();
+  const isCurrent = usePlayerSelect((p) => p.track?.uri === uri);
+  const isPlaying = usePlayerSelect((p) => p.track?.uri === uri && p.playing);
   const openMenu = useContextMenu();
   const { data: e, error, loading, retry } = useAsync(() => loadEpisode(uri), uri);
   if (error) return <Failed error={error} onRetry={retry} />;
   if (loading || !e) return <Loading />;
-  const isCurrent = player.track?.uri === uri;
   const playThis = () =>
-    isCurrent ? player.toggle() : (e.show.uri ? play.context(e.show.uri, uri) : play.tracks([uri], 0)).catch(toast);
-  const at = isCurrent ? player.position() : e.finished ? e.durationMs : e.playedMs;
+    isCurrent ? getPlayer().toggle() : (e.show.uri ? play.context(e.show.uri, uri) : play.tracks([uri], 0)).catch(toast);
+  const at = isCurrent ? getPlayer().position() : e.finished ? e.durationMs : e.playedMs;
   const share = e.durationMs > 0 ? Math.min(100, Math.round((at / e.durationMs) * 100)) : 0;
   const halfway = !e.finished && at > 0 && e.durationMs > at;
 
@@ -294,11 +296,11 @@ export function EpisodeView({ uri }: { uri: string }) {
         }
         more={{
           label: t("More options for {name}", { name: e.name }),
-          onClick: (ev) => openMenu(ev, episodeMenu(e, playThis, nav, isCurrent && player.playing)),
+          onClick: (ev) => openMenu(ev, episodeMenu(e, playThis, nav, isPlaying)),
         }}
         actions={
           <>
-            <PlayButton size={56} playing={isCurrent && player.playing} onClick={playThis} />
+            <PlayButton size={56} playing={isPlaying} onClick={playThis} />
             {halfway && !isCurrent && <span className="muted">{t("Continue where you stopped")}</span>}
           </>
         }

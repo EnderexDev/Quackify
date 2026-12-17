@@ -234,7 +234,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
@@ -495,10 +495,10 @@ impl Listening {
 
     /// Takes the context from the cluster while it still shows the song in the player.
     fn note_context(&self, t: &mut Tracker) {
-        if let Some(uri) = t.uri().map(str::to_string) {
-            if let Some(context) = self.hub.context_of(&uri) {
-                t.set_context(&uri, context);
-            }
+        if let Some(uri) = t.uri().map(str::to_string)
+            && let Some(context) = self.hub.context_of(&uri)
+        {
+            t.set_context(&uri, context);
         }
     }
 
@@ -510,7 +510,7 @@ impl Listening {
             // on_event does: nothing finished before it can land behind the drain below.
             let place = self.queue.reserve().await.ok()?;
             {
-                let mut t = self.tracker.lock().unwrap();
+                let mut t = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
                 self.note_context(&mut t);
                 if let Some(report) = t.finish(EndReason::EndPlay, Instant::now(), SystemTime::now()) {
                     place.send(Job::Report(report));

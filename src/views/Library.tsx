@@ -1,6 +1,6 @@
 // Your Library, whole page: one kind (or the playlists inside a folder) as a list, a compact
 // list or a grid, sorted, grouped and searched.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { libraryCounts, type LibraryCounts } from "../api/spotify";
 import type { Card as CardData, LibraryFilter, LibrarySort } from "../api/types";
 import { Card } from "../components/Card";
@@ -14,6 +14,7 @@ import { DRAGGABLE, dragCard } from "../state/drag";
 import { peekProps } from "../state/peek";
 import { useNav } from "../state/nav";
 import { usePlayerSelect } from "../state/player";
+import { onLibraryChanged } from "../state/saved";
 import { formatAgo } from "../util/format";
 import { kindLabel } from "../util/kinds";
 import { useAsync } from "../util/useAsync";
@@ -79,7 +80,9 @@ export function LibraryView({ filter, folder, title }: { filter: Filter; folder?
   const [text, setText] = useState("");
   const query = { filter, sort, text: text.trim(), folder: folder ?? null };
   const pages = useLibraryPages(query, group !== "none");
-  const counts = useAsync(() => libraryCounts(), "library-counts");
+  const [countsTick, setCountsTick] = useState(0);
+  useEffect(() => onLibraryChanged(() => setCountsTick((n) => n + 1)), []);
+  const counts = useAsync(() => libraryCounts(), `library-counts:${countsTick}`);
   const actions = useLibraryActions();
 
   if (pages.error && !pages.items.length) return <Failed error={pages.error} onRetry={pages.reload} retried={0} />;

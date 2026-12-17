@@ -83,15 +83,22 @@ export function SettingsView({ account }: { account: Account }) {
   const fps = liveFps.use();
   const motion = useMotion();
   const language = useLangChoice();
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const readCache = () => {
-    invoke<number>("settings_cache_size").then(setCacheBytes, () => {});
-    invoke<CacheFolder>("settings_cache_folder").then(setFolder, () => {});
+    invoke<number>("settings_cache_size").then((b) => alive.current && setCacheBytes(b), () => {});
+    invoke<CacheFolder>("settings_cache_folder").then((f) => alive.current && setFolder(f), () => {});
   };
   useEffect(() => {
     readCache();
-    getVersion().then(setAppVersion, () => {});
+    getVersion().then((v) => alive.current && setAppVersion(v), () => {});
     // The choice is made in Windows' Settings: read it again on coming back to the window.
-    const readLinks = () => invoke<boolean>("links_status").then(setLinksHere, () => {});
+    const readLinks = () => invoke<boolean>("links_status").then((ok) => alive.current && setLinksHere(ok), () => {});
     readLinks();
     window.addEventListener("focus", readLinks);
     return () => window.removeEventListener("focus", readLinks);
@@ -103,8 +110,9 @@ export function SettingsView({ account }: { account: Account }) {
   const version = useRef(0);
   const load = () => {
     const asked = ++version.current;
-    return invoke<View>("settings_get").then((v) => asked === version.current && setView(v), toast);
+    return invoke<View>("settings_get").then((v) => alive.current && asked === version.current && setView(v), toast);
   };
+  const [avatarFailed, setAvatarFailed] = useState<string | null>(null);
 
   useEffect(() => {
     load();
@@ -195,7 +203,11 @@ export function SettingsView({ account }: { account: Account }) {
           <Group id="account" title={t("Account")}>
             <div className="settings-row">
               <div className="settings-account">
-                {account.image ? <img className="avatar" src={account.image} alt="" /> : <span className="avatar">{account.name.slice(0, 1)}</span>}
+                {account.image && avatarFailed !== account.image ? (
+                  <img className="avatar" src={account.image} alt="" decoding="async" onError={() => setAvatarFailed(account.image)} />
+                ) : (
+                  <span className="avatar">{account.name.slice(0, 1)}</span>
+                )}
                 <div>
                   <div className="settings-title">{account.name}</div>
                   <div className="muted small">{t("Connected with Spotify Premium")}</div>
@@ -565,12 +577,22 @@ function SettingsIndex() {
       else picked.current = null;
       setActive(at);
     };
+    let raf = 0;
+    const schedule = () => {
+      if (!raf) {
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          update();
+        });
+      }
+    };
     update();
-    main.addEventListener("scroll", update, { passive: true });
+    main.addEventListener("scroll", schedule, { passive: true });
     main.addEventListener("wheel", takeOver, { passive: true });
     main.addEventListener("pointerdown", takeOver);
     return () => {
-      main.removeEventListener("scroll", update);
+      if (raf) cancelAnimationFrame(raf);
+      main.removeEventListener("scroll", schedule);
       main.removeEventListener("wheel", takeOver);
       main.removeEventListener("pointerdown", takeOver);
     };

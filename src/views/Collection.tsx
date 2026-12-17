@@ -10,7 +10,7 @@ import { collectionMenu } from "../components/menus";
 import { t } from "../i18n";
 import { useSaved } from "../state/saved";
 import { SearchIcon, ShuffleIcon, SortIcon } from "../components/icons";
-import { OPEN_PALETTE_EVENT } from "../components/Palette";
+import { OPEN_PALETTE_EVENT } from "../state/palette";
 import { PlayButton } from "../components/PlayButton";
 import { TrackList } from "../components/TrackList";
 import { useNav } from "../state/nav";
@@ -34,8 +34,8 @@ const SORT_LABEL: Record<Sort, () => string> = {
   duration: () => t("Duration"),
 };
 
-const byText = (pick: (t: Track) => string) => (a: Track, b: Track) =>
-  pick(a).localeCompare(pick(b), undefined, { sensitivity: "base" });
+const textCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+const byText = (pick: (t: Track) => string) => (a: Track, b: Track) => textCollator.compare(pick(a), pick(b));
 const COMPARE: Record<Exclude<Sort, "custom">, (a: Track, b: Track) => number> = {
   // Newest first, like Spotify.
   added: (a, b) => (b.addedAt ?? "").localeCompare(a.addedAt ?? ""),
@@ -44,6 +44,8 @@ const COMPARE: Record<Exclude<Sort, "custom">, (a: Track, b: Track) => number> =
   album: byText((t) => t.album?.name ?? ""),
   duration: (a, b) => a.durationMs - b.durationMs,
 };
+
+const LOAD_ALL_CONCURRENCY = 4;
 
 
 /** A playlist, album or Liked Songs: header, play button, and every track (paged on scroll). */
@@ -56,8 +58,9 @@ export function Collection({ uri }: { uri: string }) {
 
 function Loaded({ first }: { first: Data }) {
   const getPlayer = usePlayerNow();
-  const playingContext = usePlayerSelect((p) => p.contextUri);
-  const playing = usePlayerSelect((p) => p.playing);
+  const uri = first.uri;
+  const isCurrent = usePlayerSelect((p) => p.contextUri === uri);
+  const playing = usePlayerSelect((p) => p.contextUri === uri && p.playing);
   const shuffle = usePlayerSelect((p) => p.shuffle);
   const nav = useNav();
   const openMenu = useContextMenu();
@@ -71,7 +74,6 @@ function Loaded({ first }: { first: Data }) {
   const [done, setDone] = useState(first.tracks.length >= first.total || first.tracks.length < PAGE_SIZE);
   const loadingMore = useRef(false);
   const sentinel = useRef<HTMLDivElement>(null);
-  const uri = first.uri;
   const [saved] = useSaved(first.kind === "album" || (first.kind === "playlist" && !own) ? uri : undefined);
   // Search and sort, for playlists and Liked Songs. Liked Songs comes newest first already.
   const listTools = first.kind !== "album";
@@ -100,19 +102,35 @@ function Loaded({ first }: { first: Data }) {
     if (doneRef.current) return Promise.resolve(tracksRef.current);
     if (!loadingAll.current) setBulkLoading(true);
     loadingAll.current ??= (async () => {
-      // Only the pages fetched here are added, onto whatever the list is by then, so an edit
-      // made meanwhile is kept.
-      const fetched: Track[] = [];
-      let at = tracksRef.current.length;
-      while (alive.current && at < first.total) {
-        const page = await collection(uri, at);
-        if (page.tracks.length === 0) break;
-        fetched.push(...page.tracks);
-        at += page.tracks.length;
-      }
+      // Fetch remaining pages with bounded concurrency; only rows beyond what is already
+      // in state when the fetch completes are appended, avoiding scroll-vs-loadAll duplicates.
+      const start = tracksRef.current.length;
+      const offsets: number[] = [];
+      for (let at = start; at < first.total; at += PAGE_SIZE) offsets.push(at);
+      const pages: Track[][] = new Array(offsets.length);
+      let cursor = 0;
+      const worker = async () => {
+        while (alive.current && cursor < offsets.length) {
+          const idx = cursor++;
+          const page = await collection(uri, offsets[idx]);
+          pages[idx] = page.tracks;
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(LOAD_ALL_CONCURRENCY, offsets.length) }, worker));
       if (!alive.current) throw new Error("left the page");
-      const all = [...tracksRef.current, ...fetched];
-      setTracks((prev) => [...prev, ...fetched]);
+      const fetched: Track[] = [];
+      for (const page of pages) {
+        if (!page || page.length === 0) break;
+        fetched.push(...page);
+      }
+      const skip = Math.max(0, tracksRef.current.length - start);
+      const tail = skip > 0 ? fetched.slice(skip) : fetched;
+      const all = [...tracksRef.current, ...tail];
+      setTracks((prev) => {
+        const prevSkip = Math.max(0, prev.length - start);
+        const append = prevSkip > 0 ? fetched.slice(prevSkip) : fetched;
+        return append.length ? [...prev, ...append] : prev;
+      });
       setDone(true);
       return all;
     })().finally(() => {
@@ -150,14 +168,17 @@ function Loaded({ first }: { first: Data }) {
     if (!el || done) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (!entries[0].isIntersecting || loadingMore.current) return;
+        if (!entries[0].isIntersecting || loadingMore.current || loadingAll.current) return;
         loadingMore.current = true;
-        collection(uri, tracks.length)
+        const offset = tracksRef.current.length;
+        collection(uri, offset)
           .then((page) => {
-            setTracks((prev) => [...prev, ...page.tracks]);
-            if (page.tracks.length < PAGE_SIZE || tracks.length + page.tracks.length >= first.total) setDone(true);
+            if (!alive.current || loadingAll.current) return;
+            setTracks((prev) => (prev.length === offset ? [...prev, ...page.tracks] : prev));
+            if (page.tracks.length < PAGE_SIZE || offset + page.tracks.length >= first.total) setDone(true);
           })
           .catch((e) => {
+            if (!alive.current) return;
             toast(e);
             setDone(true);
           })
@@ -174,8 +195,9 @@ function Loaded({ first }: { first: Data }) {
   const removeAt = (indices: number[]) => {
     const gone = indices.map((i) => tracks[i]).filter((t) => t?.uid);
     if (gone.length === 0) return;
+    const goneSet = new Set(indices);
     const before = tracks;
-    setTracks(tracks.filter((_, j) => !indices.includes(j)));
+    setTracks(tracks.filter((_, j) => !goneSet.has(j)));
     removeFromPlaylist(
       uri,
       gone.map((t) => t.uid!),
@@ -192,16 +214,17 @@ function Loaded({ first }: { first: Data }) {
   };
   // Rows `from` (in order) go to just before row `to` (or to the end).
   const move = (from: number[], to: number) => {
+    const fromSet = new Set(from);
     const moving = from.map((i) => tracks[i]);
-    if (moving.some((t) => !t?.uid) || from.includes(to)) return;
+    if (moving.some((t) => !t?.uid) || fromSet.has(to)) return;
     // Dropped right after a single row being moved: nothing changes.
     if (from.length === 1 && from[0] + 1 === to) return;
     // The first row below the drop point that is not being moved anchors the move.
     let anchorAt = to;
-    while (anchorAt < tracks.length && from.includes(anchorAt)) anchorAt++;
+    while (anchorAt < tracks.length && fromSet.has(anchorAt)) anchorAt++;
     const anchorRow = tracks[anchorAt];
     const before = tracks;
-    const rest = tracks.filter((_, j) => !from.includes(j));
+    const rest = tracks.filter((_, j) => !fromSet.has(j));
     const at = anchorRow ? rest.indexOf(anchorRow) : rest.length;
     rest.splice(at, 0, ...moving);
     setTracks(rest);
@@ -215,7 +238,6 @@ function Loaded({ first }: { first: Data }) {
     });
   };
 
-  const isCurrent = playingContext === uri;
   const playList = () => (isCurrent ? getPlayer().toggle() : play.context(uri).catch(toast));
   const openMore = (e: React.MouseEvent) =>
     openMenu(

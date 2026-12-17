@@ -31,6 +31,7 @@ import type {
 } from "./types";
 
 const TTL_MS = 5 * 60 * 1000;
+const CACHE_MAX = 300;
 const cache = new Map<string, { at: number; value: Promise<unknown> }>();
 
 // Home and the first page of Your Library are also kept on disk: at the next start they show at
@@ -85,8 +86,15 @@ function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value as Promise<T>;
   const value = load();
+  cache.delete(key);
+  if (cache.size >= CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
   cache.set(key, { at: Date.now(), value });
-  value.catch(() => cache.delete(key));
+  value.catch(() => {
+    if (cache.get(key)?.value === value) cache.delete(key);
+  });
   if (!keptOnDisk(key)) return value;
   // A kept copy only stands in for the first read of this run.
   const kept = hit ? null : fromDisk(key);
@@ -511,10 +519,12 @@ export function showEpisodes(uri: string, offset = 0): Promise<EpisodePage> {
   );
 }
 
-export async function episode(uri: string): Promise<Episode> {
-  const e = n.toSingleEpisode(await query("getEpisodeOrChapter", { uri, includeEpisodeContentRatingsV2: false }));
-  if (!e) throw new Error("Spotify did not send this episode.");
-  return e;
+export function episode(uri: string): Promise<Episode> {
+  return cached(`episode:${uri}`, async () => {
+    const e = n.toSingleEpisode(await query("getEpisodeOrChapter", { uri, includeEpisodeContentRatingsV2: false }));
+    if (!e) throw new Error("Spotify did not send this episode.");
+    return e;
+  });
 }
 
 /** The track's lyrics, or null when Spotify has none. */

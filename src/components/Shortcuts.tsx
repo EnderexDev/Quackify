@@ -99,7 +99,12 @@ export function useShortcuts(
       if (ctrl && e.key === "ArrowLeft") return act(() => play.previous().catch(toast));
       if (ctrl && e.key === "ArrowUp") return act(() => player.setVolume(Math.min(1, player.volume + VOLUME_STEP)));
       if (ctrl && e.key === "ArrowDown") return act(() => player.setVolume(Math.max(0, player.volume - VOLUME_STEP)));
-      if (e.shiftKey && e.key === "ArrowRight") return act(() => player.seek(player.position() + SEEK_STEP_MS));
+      if (e.shiftKey && e.key === "ArrowRight")
+        return act(() => {
+          const dur = player.track?.duration_ms ?? 0;
+          const next = player.position() + SEEK_STEP_MS;
+          player.seek(dur > 0 ? Math.min(dur, next) : next);
+        });
       if (e.shiftKey && e.key === "ArrowLeft") return act(() => player.seek(Math.max(0, player.position() - SEEK_STEP_MS)));
       if (ctrl && key === "s") return act(() => player.setShuffle(!player.shuffle));
       if (ctrl && key === "r") return act(() => player.cycleRepeat());

@@ -1,12 +1,12 @@
 // The sleep timer: pauses after 15, 30 or 60 minutes, or when what is playing ends. The player
 // bar shows it in episode mode, and the song's menu offers it for music too. Not kept across
 // restarts: a timer from yesterday has nothing to do with today.
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { play } from "../api/spotify";
 import type { MenuItem } from "../components/ContextMenu";
 import { t } from "../i18n";
-import type { Player } from "./player";
-import { notify, toast  } from "./toast";
+import { usePlayerNow, usePlayerSelect } from "./player";
+import { notify, toast } from "./toast";
 
 export type Sleep = { kind: "at"; at: number; minutes: number } | { kind: "end"; uri: string } | null;
 export const SLEEP_MINUTES = [15, 30, 60];
@@ -59,12 +59,10 @@ export function sleepMenu(trackUri: string | null, episode: boolean): MenuItem[]
 }
 
 /** Mounted once (the player bar): pauses when the timer runs out. */
-export function useSleepTimer(player: Player) {
+export function useSleepTimer() {
   const s = useSleep();
-  const uri = player.track?.uri ?? null;
-  // The player object changes every render; the timer reads the latest without restarting.
-  const ref = useRef(player);
-  ref.current = player;
+  const uri = usePlayerSelect((p) => p.track?.uri ?? null);
+  const getPlayer = usePlayerNow();
 
   useEffect(() => {
     if (!s) return;
@@ -80,10 +78,10 @@ export function useSleepTimer(player: Player) {
     // End of what plays: near its end, or as soon as something else starts.
     if (uri !== s.uri) return fire();
     const id = window.setInterval(() => {
-      const p = ref.current;
+      const p = getPlayer();
       const d = p.track?.duration_ms ?? 0;
       if (p.playing && d > 0 && p.position() >= d - END_MARGIN_MS) fire();
     }, 250);
     return () => clearInterval(id);
-  }, [s, uri]);
+  }, [s, uri, getPlayer]);
 }

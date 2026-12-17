@@ -10,8 +10,12 @@ const darkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 const listeners = new Set<() => void>();
 
 function read(): Theme {
-  const saved = localStorage.getItem(KEY) as Theme | null;
-  return saved && THEMES.includes(saved) ? saved : "system";
+  try {
+    const saved = localStorage.getItem(KEY) as Theme | null;
+    return saved && THEMES.includes(saved) ? saved : "system";
+  } catch {
+    return "system";
+  }
 }
 
 let current = read();
@@ -23,11 +27,24 @@ function apply() {
 
 apply();
 darkQuery.addEventListener("change", apply);
+// Sync changes made in the main window to the mini player and tray menu.
+window.addEventListener("storage", (e) => {
+  if (e.key !== KEY && e.key !== null) return;
+  const next = read();
+  if (next === current) return;
+  current = next;
+  apply();
+  listeners.forEach((f) => f());
+});
 
 export function setTheme(t: Theme) {
   current = t;
-  if (t === "system") localStorage.removeItem(KEY);
-  else localStorage.setItem(KEY, t);
+  try {
+    if (t === "system") localStorage.removeItem(KEY);
+    else localStorage.setItem(KEY, t);
+  } catch {
+    // Storage full or unavailable.
+  }
   apply();
   listeners.forEach((f) => f());
 }

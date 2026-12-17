@@ -3,8 +3,8 @@
 import { useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { t } from "../i18n";
-import type { Jam } from "./jam";
-import type { Player } from "./player";
+import { useJam } from "./jam";
+import { usePlayerNow, usePlayerSelect } from "./player";
 
 /** A start that moved less than this (the clock's own drift) is not sent again. */
 const DRIFT_MS = 3000;
@@ -19,14 +19,17 @@ type Presence = {
   buttons: { label: string; url: string }[];
 };
 
-export function useDiscordPresence(p: Player, jam: Jam | null) {
-  const song = p.track;
-  const playing = p.playing && !!song;
+export function useDiscordPresence() {
+  const song = usePlayerSelect((p) => p.track);
+  const isPlaying = usePlayerSelect((p) => p.playing);
+  const getPlayer = usePlayerNow();
+  const jam = useJam();
+  const playing = isPlaying && !!song;
   // When the song started, as Discord counts it; kept while the clock only drifts.
   const start = useRef(0);
   const startUri = useRef<string | null>(null);
   // Whole milliseconds: the Rust side takes integers, and the position is extrapolated.
-  const now = playing ? Math.round(Date.now() - p.position()) : 0;
+  const now = playing ? Math.round(Date.now() - getPlayer().position()) : 0;
   // A new song always takes its own start; within one song only a real jump (a seek) does.
   if (song?.uri !== startUri.current || Math.abs(now - start.current) > DRIFT_MS) {
     start.current = now;
@@ -54,4 +57,11 @@ export function useDiscordPresence(p: Player, jam: Jam | null) {
     };
     invoke("discord_presence", { presence }).catch(() => {});
   }, [song, playing, startMs, jam?.share_url]);
+
+  useEffect(
+    () => () => {
+      invoke("discord_presence", { presence: null }).catch(() => {});
+    },
+    [],
+  );
 }

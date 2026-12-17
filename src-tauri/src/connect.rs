@@ -139,14 +139,27 @@ pub struct NowPlaying {
     duration_ms: u32,
 }
 
+/// Maximum cached track metadata entries kept in memory.
+const TRACK_CACHE_MAX: usize = 2000;
+
+fn lock<T>(m: &StdMutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn valid_device_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && !id.contains("..")
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 pub struct Hub {
     app: AppHandle,
     session: Session,
     spirc: Arc<Spirc>,
     mixer: Arc<dyn Mixer>,
-    view: StdMutex<ConnectView>,
-    // When the view was read, to move a playing position forward in snapshots.
-    view_read_at: StdMutex<Instant>,
+    // View and the moment it was captured, under one lock so snapshots never mix timestamps.
+    view: StdMutex<(ConnectView, Instant)>,
     now_playing: StdMutex<Option<NowPlaying>>,
     // The track whose metadata was last asked for: an older answer arriving late is dropped.
     wanted_track: StdMutex<Option<String>>,
@@ -184,11 +197,13 @@ impl Hub {
     pub fn start(app: AppHandle, session: Session, spirc: Arc<Spirc>, mixer: Arc<dyn Mixer>) -> Arc<Self> {
         let hub = Arc::new(Self {
             app,
-            view: StdMutex::new(ConnectView {
-                local_device_id: session.device_id().to_string(),
-                ..Default::default()
-            }),
-            view_read_at: StdMutex::new(Instant::now()),
+            view: StdMutex::new((
+                ConnectView {
+                    local_device_id: session.device_id().to_string(),
+                    ..Default::default()
+                },
+                Instant::now(),
+            )),
             session,
             spirc,
             mixer,
@@ -229,10 +244,13 @@ impl Hub {
 
     /// The last view read, with a playing position moved forward to now.
     pub fn view(&self) -> ConnectView {
-        let mut view = self.view.lock().unwrap().clone();
-        let elapsed = self.view_read_at.lock().unwrap().elapsed().as_millis() as u64;
+        let (mut view, read_at) = {
+            let guard = lock(&self.view);
+            (guard.0.clone(), guard.1)
+        };
+        let elapsed = read_at.elapsed().as_millis() as u64;
         if let Some(p) = view.playback.as_mut().filter(|p| p.is_playing) {
-            p.position_ms += elapsed;
+            p.position_ms = p.position_ms.saturating_add(elapsed);
             if p.duration_ms > 0 {
                 p.position_ms = p.position_ms.min(p.duration_ms);
             }
@@ -242,12 +260,12 @@ impl Hub {
 
     /// The context the cluster says `track_uri` plays from, while that is the track playing.
     pub fn context_of(&self, track_uri: &str) -> Option<String> {
-        let view = self.view.lock().unwrap();
-        view.playback.as_ref().filter(|p| p.track_uri == track_uri).and_then(|p| p.context_uri.clone())
+        let guard = lock(&self.view);
+        guard.0.playback.as_ref().filter(|p| p.track_uri == track_uri).and_then(|p| p.context_uri.clone())
     }
 
     pub fn now_playing(&self) -> Option<NowPlaying> {
-        self.now_playing.lock().unwrap().clone()
+        lock(&self.now_playing).clone()
     }
 
     /// Re-reads the cluster soon; a burst of triggers costs one read. A trigger that lands while
@@ -285,11 +303,12 @@ impl Hub {
             });
             return Ok(());
         }
-        if self.local_stopped.load(Ordering::SeqCst) && view.active_device_id.as_deref() == Some(view.local_device_id.as_str()) {
-            if let Some(p) = view.playback.as_mut() {
-                p.is_playing = false;
-                p.position_ms = 0;
-            }
+        if self.local_stopped.load(Ordering::SeqCst)
+            && view.active_device_id.as_deref() == Some(view.local_device_id.as_str())
+            && let Some(p) = view.playback.as_mut()
+        {
+            p.is_playing = false;
+            p.position_ms = 0;
         }
         // This device's volume is its mixer's: the cluster's copy can lag behind a change.
         let local_volume = f64::from(self.mixer.volume()) / f64::from(u16::MAX);
@@ -309,23 +328,23 @@ impl Hub {
         }
 
         if let Some(p) = &view.playback {
-            *self.last_playback.lock().unwrap() = Some((p.clone(), Instant::now()));
+            *lock(&self.last_playback) = Some((p.clone(), Instant::now()));
         }
         let track = view.playback.as_ref().map(|p| p.track_uri.clone());
         let changed = {
-            let mut current = self.view.lock().unwrap();
-            let changed = *current != view;
-            *current = view.clone();
-            *self.view_read_at.lock().unwrap() = Instant::now();
+            let mut current = lock(&self.view);
+            let changed = current.0 != view;
+            current.0 = view.clone();
+            current.1 = Instant::now();
             changed
         };
         if changed {
             let _ = self.app.emit("connect", &view);
+            self.publish_media();
         }
         if let Some(uri) = track {
             self.announce_track(uri);
         }
-        self.publish_media();
         Ok(())
     }
 
@@ -336,7 +355,7 @@ impl Hub {
         let showing = match view.playback {
             None => None,
             Some(p) => {
-                let np = self.now_playing.lock().unwrap().clone();
+                let np = lock(&self.now_playing).clone();
                 match np {
                     Some(t) if t.uri == p.track_uri => Some(crate::media::Showing {
                         title: t.name,
@@ -367,33 +386,52 @@ impl Hub {
         }
     }
 
+    fn cache_insert(&self, np: NowPlaying) {
+        let mut cache = lock(&self.track_cache);
+        if cache.len() >= TRACK_CACHE_MAX && !cache.contains_key(&np.uri) {
+            cache.clear();
+        }
+        cache.insert(np.uri.clone(), np);
+    }
+
     /// Fetches a track's metadata and tells the UI it is the one playing now.
     /// Asking again for the track already shown or already on the way does nothing.
     pub fn announce_track(self: &Arc<Self>, uri: String) {
         {
-            let mut wanted = self.wanted_track.lock().unwrap();
+            let mut wanted = lock(&self.wanted_track);
             if wanted.as_deref() == Some(uri.as_str()) {
                 return;
             }
             *wanted = Some(uri.clone());
+        }
+        if let Some(cached) = lock(&self.track_cache).get(&uri).cloned() {
+            let wanted = lock(&self.wanted_track);
+            if wanted.as_deref() == Some(uri.as_str()) {
+                *lock(&self.now_playing) = Some(cached.clone());
+                let _ = self.app.emit("now-playing", cached);
+                drop(wanted);
+                self.publish_media();
+            }
+            return;
         }
         let hub = self.clone();
         tauri::async_runtime::spawn(async move {
             let fetched = fetch_item(&hub.session, &uri).await;
             let Some(np) = fetched else {
                 // Let a later trigger try this track again.
-                let mut wanted = hub.wanted_track.lock().unwrap();
+                let mut wanted = lock(&hub.wanted_track);
                 if wanted.as_deref() == Some(uri.as_str()) {
                     *wanted = None;
                 }
                 return;
             };
+            hub.cache_insert(np.clone());
             // Checked and published under one lock, so a newer track cannot be overwritten.
-            let wanted = hub.wanted_track.lock().unwrap();
+            let wanted = lock(&hub.wanted_track);
             if wanted.as_deref() != Some(uri.as_str()) {
                 return;
             }
-            *hub.now_playing.lock().unwrap() = Some(np.clone());
+            *lock(&hub.now_playing) = Some(np.clone());
             let _ = hub.app.emit("now-playing", np);
             drop(wanted);
             hub.publish_media();
@@ -401,9 +439,9 @@ impl Hub {
     }
 
     fn target(&self) -> Target {
-        let view = self.view.lock().unwrap();
-        match &view.active_device_id {
-            Some(id) if *id != view.local_device_id => Target::Remote(id.clone()),
+        let guard = lock(&self.view);
+        match &guard.0.active_device_id {
+            Some(id) if *id != guard.0.local_device_id => Target::Remote(id.clone()),
             _ => Target::Local,
         }
     }
@@ -438,7 +476,7 @@ impl Hub {
                         self.refresh().await?;
                     }
                     // Even when the one playing now is this device: the server delivers to it too.
-                    let active = self.view.lock().unwrap().active_device_id.clone();
+                    let active = lock(&self.view).0.active_device_id.clone();
                     match active {
                         Some(now) if now != to => {
                             to = now;
@@ -468,14 +506,14 @@ impl Hub {
     /// No device holds the account's playback: librespot drops commands while not active, and
     /// still answers that they were sent.
     fn inactive(&self) -> bool {
-        self.view.lock().unwrap().active_device_id.is_none()
+        lock(&self.view).0.active_device_id.is_none()
     }
 
     /// The last playback seen, its position moved forward while it was playing. A song that
     /// would have ended meanwhile starts over: loading it at its end played nothing, and Play
     /// pressed after a dropped connection stayed silent (06/12/26).
     pub fn resume_point(&self) -> Option<Playback> {
-        let (mut p, at) = self.last_playback.lock().unwrap().clone()?;
+        let (mut p, at) = lock(&self.last_playback).clone()?;
         if p.is_playing {
             p.position_ms = moved_on(p.position_ms, at.elapsed().as_millis() as u64, p.duration_ms);
         }
@@ -487,7 +525,7 @@ impl Hub {
         if let Some(p) = self.resume_point() {
             let mut p = p;
             edit(&mut p);
-            *self.last_playback.lock().unwrap() = Some((p, Instant::now()));
+            *lock(&self.last_playback) = Some((p, Instant::now()));
         }
     }
 
@@ -495,7 +533,7 @@ impl Hub {
     /// and takes the music back if it was playing here and no other device took it meanwhile.
     pub fn take_over(self: &Arc<Self>, resume: Option<Playback>, was_playing_here: bool) {
         let Some(p) = resume else { return };
-        *self.last_playback.lock().unwrap() = Some((p, Instant::now()));
+        *lock(&self.last_playback) = Some((p, Instant::now()));
         if !was_playing_here {
             return;
         }
@@ -512,8 +550,8 @@ impl Hub {
             // take-back. resume() would send play to a spirc that is not active and drop it
             // (09/12/26 drop test: the device stayed with nothing active and Discord stopped).
             let taken = {
-                let v = hub.view.lock().unwrap();
-                v.active_device_id.as_ref().is_some_and(|a| *a != v.local_device_id)
+                let guard = lock(&hub.view);
+                guard.0.active_device_id.as_ref().is_some_and(|a| *a != guard.0.local_device_id)
             };
             if taken {
                 log::info!("connect: another device took the music while reconnecting");
@@ -583,7 +621,7 @@ impl Hub {
     /// no Loading, only Playing). A new one is announced; the same one again changes nothing.
     pub fn local_track(self: &Arc<Self>, uri: String) {
         {
-            let mut local = self.local_track.lock().unwrap();
+            let mut local = lock(&self.local_track);
             if local.as_ref().is_some_and(|(u, _)| *u == uri) {
                 return;
             }
@@ -598,7 +636,7 @@ impl Hub {
             return false;
         }
         let Some(p) = &view.playback else { return false };
-        matches!(&*self.local_track.lock().unwrap(), Some((uri, at)) if *uri != p.track_uri && at.elapsed() < CLUSTER_LAG_MAX)
+        matches!(&*lock(&self.local_track), Some((uri, at)) if *uri != p.track_uri && at.elapsed() < CLUSTER_LAG_MAX)
     }
 
     pub async fn resume(self: &Arc<Self>) -> Result<(), String> {
@@ -695,6 +733,9 @@ impl Hub {
 
     /// `volume` goes from 0 to 1, for whichever device is playing.
     pub async fn set_volume(self: &Arc<Self>, volume: f64) -> Result<(), String> {
+        if !volume.is_finite() {
+            return Err("invalid volume".into());
+        }
         let v = (volume.clamp(0.0, 1.0) * f64::from(u16::MAX)).round() as u16;
         match self.target() {
             Target::Local => {
@@ -761,6 +802,10 @@ impl Hub {
 
     /// Plays a loose list of tracks (search results) from `index`.
     pub async fn play_tracks(self: &Arc<Self>, uris: Vec<String>, index: usize, modes: Modes) -> Result<(), String> {
+        if uris.is_empty() {
+            return Err("no tracks to play".into());
+        }
+        let index = index.min(uris.len() - 1);
         match self.target() {
             Target::Local => {
                 self.local(self.spirc.activate())?;
@@ -776,7 +821,7 @@ impl Hub {
             }
             Target::Remote(to) => {
                 let tracks: Vec<Value> = uris.iter().map(|u| json!({ "uri": u })).collect();
-                let first = uris.get(index).cloned().unwrap_or_default();
+                let first = uris[index].clone();
                 self.remote_command(
                     &to,
                     json!({
@@ -799,7 +844,8 @@ impl Hub {
     pub async fn add_to_queue(self: &Arc<Self>, uri: String) -> Result<(), String> {
         let mut added = self.editing_queue.lock().await;
         let (to, before) = {
-            let v = self.view.lock().unwrap();
+            let guard = lock(&self.view);
+            let v = &guard.0;
             let to = v.active_device_id.clone().ok_or("Nothing is playing right now")?;
             let queued = v.playback.as_ref().map_or(0, |p| {
                 p.next_tracks.iter().filter(|t| t.provider == "queue" && t.uri == uri).count()
@@ -879,8 +925,8 @@ impl Hub {
     /// Jumps to a track further down the queue, dropping the ones before it.
     pub async fn skip_to(self: &Arc<Self>, uri: String, uid: String) -> Result<(), String> {
         let to = {
-            let v = self.view.lock().unwrap();
-            v.active_device_id.clone().ok_or("Nothing is playing right now")?
+            let guard = lock(&self.view);
+            guard.0.active_device_id.clone().ok_or("Nothing is playing right now")?
         };
         self.remote_command(&to, json!({ "endpoint": "skip_next", "track": { "uri": uri, "uid": uid } }))
             .await
@@ -889,17 +935,22 @@ impl Hub {
     /// Name, artists, album and cover for each URI, in order; unknown ones are left out.
     pub async fn tracks(self: &Arc<Self>, uris: Vec<String>) -> Vec<NowPlaying> {
         let missing: Vec<String> = {
-            let cache = self.track_cache.lock().unwrap();
-            uris.iter().filter(|u| !cache.contains_key(*u)).cloned().collect()
+            let cache = lock(&self.track_cache);
+            let mut seen = std::collections::HashSet::new();
+            uris.iter()
+                .filter(|u| !cache.contains_key(*u) && seen.insert((*u).as_str()))
+                .cloned()
+                .collect()
         };
         let fetched = futures_util::future::join_all(missing.into_iter().map(|uri| {
             let session = self.session.clone();
-            async move {
-                fetch_item(&session, &uri).await
-            }
+            async move { fetch_item(&session, &uri).await }
         }))
         .await;
-        let mut cache = self.track_cache.lock().unwrap();
+        let mut cache = lock(&self.track_cache);
+        if cache.len().saturating_add(fetched.len()) > TRACK_CACHE_MAX {
+            cache.clear();
+        }
         for np in fetched.into_iter().flatten() {
             cache.insert(np.uri.clone(), np);
         }
@@ -908,9 +959,12 @@ impl Hub {
 
     /// Moves playback to `device_id`: this device pulls it, another device gets it pushed.
     pub async fn transfer(self: &Arc<Self>, device_id: String) -> Result<(), String> {
+        if !valid_device_id(&device_id) {
+            return Err("invalid device id".into());
+        }
         let (local, active) = {
-            let v = self.view.lock().unwrap();
-            (v.local_device_id.clone(), v.active_device_id.clone())
+            let guard = lock(&self.view);
+            (guard.0.local_device_id.clone(), guard.0.active_device_id.clone())
         };
         if Some(&device_id) == active.as_ref() {
             return Ok(());
@@ -931,7 +985,8 @@ impl Hub {
 
     /// Whether this device holds the account's playback: `Some(playing)` if so.
     pub fn active_here(&self) -> Option<bool> {
-        let v = self.view.lock().unwrap();
+        let guard = lock(&self.view);
+        let v = &guard.0;
         (v.active_device_id.as_deref() == Some(v.local_device_id.as_str()))
             .then(|| v.playback.as_ref().is_some_and(|p| p.is_playing))
     }
@@ -949,16 +1004,12 @@ impl Hub {
 /// Where a song playing from `position_ms` is after `elapsed_ms`; back at 0 once it reached its
 /// end (`duration_ms` 0 is unknown and never wraps).
 fn moved_on(position_ms: u64, elapsed_ms: u64, duration_ms: u64) -> u64 {
-    let at = position_ms + elapsed_ms;
+    let at = position_ms.saturating_add(elapsed_ms);
     if duration_ms > 0 && at >= duration_ms { 0 } else { at }
 }
 
 fn random_hex() -> String {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    format!("{nanos:032x}")
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 fn num(v: &Value) -> u64 {
@@ -1022,8 +1073,12 @@ pub enum QueueEdit {
 /// Where each ref is in `list`: by uid, else the first not yet taken copy of its URI (the songs
 /// you added first). Refs not found are left out.
 fn find_refs(list: &[Value], refs: &[QueueRef]) -> Vec<usize> {
-    let uid = |t: &Value| t["uid"].as_str().unwrap_or_default().to_string();
-    let uri = |t: &Value| t["uri"].as_str().unwrap_or_default().to_string();
+    fn uid(t: &Value) -> &str {
+        t["uid"].as_str().unwrap_or_default()
+    }
+    fn uri(t: &Value) -> &str {
+        t["uri"].as_str().unwrap_or_default()
+    }
     let mut taken: Vec<usize> = vec![];
     for r in refs {
         let by_uid = (!r.uid.is_empty())
@@ -1121,7 +1176,7 @@ pub fn parse_cluster(c: &Value, local_device_id: &str) -> ConnectView {
             let at = num(&ps["timestamp"]);
             let server_now = num(&c["server_timestamp_ms"]);
             if at > 0 && server_now > at {
-                position_ms += server_now - at;
+                position_ms = position_ms.saturating_add(server_now - at);
             }
         }
         if duration_ms > 0 {
@@ -1321,5 +1376,16 @@ mod tests {
         let mut c = sample();
         c["player_state"]["options"]["repeating_track"] = json!(true);
         assert_eq!(parse_cluster(&c, "me").playback.unwrap().repeat, Repeat::One);
+    }
+
+    #[test]
+    fn validates_device_id_and_unique_command_ids() {
+        assert!(valid_device_id("4a9f8c2d-1234_5678.ab"));
+        assert!(!valid_device_id(""));
+        assert!(!valid_device_id("../other"));
+        assert!(!valid_device_id("abc/def"));
+        assert!(!valid_device_id("abc?foo=1"));
+        assert_ne!(random_hex(), random_hex());
+        assert_eq!(moved_on(u64::MAX - 5, 100, 0), u64::MAX);
     }
 }

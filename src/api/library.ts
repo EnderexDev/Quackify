@@ -33,17 +33,23 @@ export async function areSaved(uris: string[]): Promise<boolean[]> {
 
 /** Saves tracks (Liked Songs), albums, playlists, or follows artists. */
 export async function save(uris: string[]): Promise<void> {
-  for (const u of uris.filter(isPlaylist)) await invoke("spotify_rootlist_change", { uri: u, add: true });
+  const playlists = uris.filter(isPlaylist);
   const others = uris.filter((u) => !isPlaylist(u));
-  if (others.length) await query("addToLibrary", { libraryItemUris: others, interactionId: null });
+  await Promise.all([
+    ...playlists.map((u) => invoke("spotify_rootlist_change", { uri: u, add: true })),
+    ...(others.length ? [query("addToLibrary", { libraryItemUris: others, interactionId: null })] : []),
+  ]);
   clearCache("library:");
   clearCache("collection:spotify:collection");
 }
 
 export async function unsave(uris: string[]): Promise<void> {
-  for (const u of uris.filter(isPlaylist)) await invoke("spotify_rootlist_change", { uri: u, add: false });
+  const playlists = uris.filter(isPlaylist);
   const others = uris.filter((u) => !isPlaylist(u));
-  if (others.length) await query("removeFromLibrary", { libraryItemUris: others });
+  await Promise.all([
+    ...playlists.map((u) => invoke("spotify_rootlist_change", { uri: u, add: false })),
+    ...(others.length ? [query("removeFromLibrary", { libraryItemUris: others })] : []),
+  ]);
   clearCache("library:");
   clearCache("collection:spotify:collection");
 }
