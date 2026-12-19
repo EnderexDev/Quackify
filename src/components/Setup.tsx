@@ -118,7 +118,7 @@ export function Setup() {
               ? t("Asking GitHub…")
               : info.installed
                 ? t("Quackify {version} over the one already in this folder. Your login and settings stay.", { version })
-                : t("A Spotify player, yellow, with a duck's taste.");
+                : t("A Spotify player with a duck's taste.");
 
   return (
     <div className="setup">

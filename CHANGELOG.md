@@ -13,6 +13,7 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 - The keyboard focus ring is a visible pink outline on every control.
 - Quackify Dev uses the same colours as Quackify and shows a "DEV" tag next to the logo.
 - The browser page shown after logging in carries the current icon instead of the old duck.
+- The line under the version in Settings > About no longer calls Quackify yellow.
 
 ## [1.0.18] - 2026-12-19
 

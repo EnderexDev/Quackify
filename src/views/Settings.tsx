@@ -493,7 +493,7 @@ export function SettingsView({ account }: { account: Account }) {
                 <span className="kit-stat-label">{t("Quackify version")}</span>
                 <span className="kit-stat-value settings-version">{appVersion || "…"}</span>
               </div>
-              <div className="muted small settings-about-line">{t("A Spotify player, yellow, with a duck's taste.")}</div>
+              <div className="muted small settings-about-line">{t("A Spotify player with a duck's taste.")}</div>
             </div>
             <UpdateRow />
             <Row title={t("Something wrong?")} note={t("Report a problem opens a GitHub issue with your version filled in. Attach the newest file from the log folder to it.")}>

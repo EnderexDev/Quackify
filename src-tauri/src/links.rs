@@ -307,7 +307,7 @@ mod registry {
             (&format!(r"{class}\DefaultIcon"), "", icon.as_str()),
             (&format!(r"{class}\shell\open\command"), "", cmd.as_str()),
             (CAPABILITIES, "ApplicationName", APP_NAME),
-            (CAPABILITIES, "ApplicationDescription", "A yellow, duck-flavoured Spotify client"),
+            (CAPABILITIES, "ApplicationDescription", "A duck-flavoured Spotify client"),
             (&format!(r"{CAPABILITIES}\URLAssociations"), "spotify", PROG_ID),
             (r"Software\RegisteredApplications", APP_NAME, CAPABILITIES),
         ];
