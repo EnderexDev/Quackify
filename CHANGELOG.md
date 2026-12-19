@@ -7,6 +7,8 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+## [1.0.19] - 2026-12-19
+
 ### Changed
 
 - Home shows the current cover at a slight angle with a soft shadow above the queue and library shelves. The main tabs sit in the title bar, with a compact player below.
@@ -333,7 +335,8 @@ First tagged release: a Tauri 2 desktop client for Spotify (librespot playback, 
 - **release:** `npm run release` builds, signs and publishes a version (`scripts/release.mjs`). `npm run app:build` makes the official installer (NSIS only).
 - **tests:** `bench/` runs the app in a browser with Tauri mocked for React profiling. Rust tests cover the cluster parser, the meter, the waveform decoder, the Jam and Discord limits and the listening reports.
 
-[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.18...HEAD
+[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.19...HEAD
+[1.0.19]: https://github.com/EnderexDev/Quackify/compare/v1.0.18...v1.0.19
 [1.0.18]: https://github.com/EnderexDev/Quackify/compare/v1.0.17...v1.0.18
 [1.0.17]: https://github.com/EnderexDev/Quackify/compare/v1.0.16...v1.0.17
 [1.0.16]: https://github.com/EnderexDev/Quackify/compare/v1.0.15...v1.0.16
