@@ -7,6 +7,9 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+### Fixed
+- **playback:** when Spotify disconnects, the progress bar stops at the last audio position. Pausing while Quackify reconnects keeps the song paused. Late updates from Spotify no longer move the local clock back several seconds.
+
 ## [1.0.17] - 2026-12-17
 
 ### Changed

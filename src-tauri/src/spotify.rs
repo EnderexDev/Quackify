@@ -59,8 +59,8 @@ struct Engine {
     profile: Arc<std::sync::Mutex<Profile>>,
 }
 
-/// How often the watcher looks at whether the session is still alive.
-const SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
+/// A local flag read, so a failed session freezes the clock within one audio sample interval.
+const SESSION_CHECK: std::time::Duration = crate::connect::POSITION_INTERVAL;
 
 static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -85,16 +85,14 @@ fn revive(app: AppHandle, generation: u64) -> std::pin::Pin<Box<dyn std::future:
 async fn revive_inner(app: AppHandle, generation: u64) {
     let state = app.state::<SpotifyState>();
     let still_mine = |slot: &Option<Engine>| slot.as_ref().is_some_and(|e| e.generation == generation);
-    // What played when the connection dropped, read now: the old view keeps moving the position
-    // of a song that was playing, which the wait for the network would carry too far.
-    let (resume, was_playing_here) = {
+    {
         let slot = state.0.lock().await;
         // A deliberate shutdown (quit, logout, a settings reconnect) already took this engine out.
         let Some(old) = slot.as_ref().filter(|e| e.generation == generation) else { return };
         // The new session reuses this device id: the old one must not say it left (see hand_over).
         old.hand_over();
-        (old.hub.resume_point(), old.hub.active_here() == Some(true))
-    };
+        old.hub.interrupt();
+    }
     for attempt in 0.. {
         let wait = REVIVE_WAITS[attempt.min(REVIVE_WAITS.len() - 1)];
         log::warn!("[spotify] connection lost, reconnecting in {}s (try {})", wait.as_secs(), attempt + 1);
@@ -112,12 +110,11 @@ async fn revive_inner(app: AppHandle, generation: u64) {
                     return;
                 }
                 let hub = engine.hub.clone();
-                if let Some(old) = slot.replace(engine) {
-                    old.shutdown().await;
-                }
+                let Some(old) = slot.replace(engine) else { return };
+                hub.take_over(&old.hub);
+                drop(slot);
                 log::info!("[spotify] reconnected");
-                // The new device comes up with nothing active: it picks the music back up.
-                hub.take_over(resume, was_playing_here);
+                old.shutdown().await;
                 return;
             }
             Err(e) => log::warn!("[spotify] reconnect failed: {e}"),
@@ -223,6 +220,7 @@ async fn connect(app: &AppHandle, credentials: Credentials) -> Result<Engine, St
     };
     let player_config = PlayerConfig {
         bitrate,
+        position_update_interval: Some(crate::connect::POSITION_INTERVAL),
         normalisation: settings.normalize,
         normalisation_pregain_db: settings.loudness.pregain_db(),
         gapless: settings.gapless,
@@ -265,7 +263,7 @@ async fn connect(app: &AppHandle, credentials: Credentials) -> Result<Engine, St
         revive(watcher, generation).await;
     });
     let spirc = Arc::new(spirc);
-    let hub = Hub::start(app.clone(), session.clone(), spirc.clone(), mixer);
+    let hub = Hub::start(app.clone(), session.clone(), spirc.clone(), mixer, &player);
     #[cfg(debug_assertions)]
     if generation == 1 && std::env::var_os("QUACKIFY_DROP_TEST").is_some() {
         drop_test(app.clone(), session.clone(), hub.clone());
@@ -276,7 +274,16 @@ async fn connect(app: &AppHandle, credentials: Credentials) -> Result<Engine, St
     let (app2, hub2, listening2) = (app.clone(), hub.clone(), listening.clone());
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
+            if let PlayerEvent::PositionChanged { track_id, position_ms, .. } = &event {
+                hub2.note_audio(track_id.to_string(), *position_ms);
+                continue;
+            }
             listening2.on_event(&event);
+            // Count the end of the interrupted listen, but never let the old
+            // player's stop reset the clock after the handoff.
+            if hub2.retired() {
+                continue;
+            }
             let ui = match event {
                 PlayerEvent::Loading { track_id, .. } => {
                     hub2.set_local_stopped(false);
@@ -284,23 +291,32 @@ async fn connect(app: &AppHandle, credentials: Credentials) -> Result<Engine, St
                     Some(UiEvent::Loading { uri: track_id.to_string() })
                 }
                 PlayerEvent::Playing { track_id, position_ms, .. } => {
+                    hub2.note_audio(track_id.to_string(), position_ms);
+                    hub2.finish_loading();
                     hub2.set_local_stopped(false);
                     hub2.local_track(track_id.to_string());
                     Some(UiEvent::Playing { uri: track_id.to_string(), position_ms })
                 }
                 PlayerEvent::Paused { track_id, position_ms, .. } => {
+                    hub2.note_audio(track_id.to_string(), position_ms);
+                    hub2.finish_loading();
                     hub2.local_track(track_id.to_string());
                     Some(UiEvent::Paused { uri: track_id.to_string(), position_ms })
                 }
                 PlayerEvent::Seeked { track_id, position_ms, .. }
                 | PlayerEvent::PositionCorrection { track_id, position_ms, .. } => {
+                    hub2.note_audio(track_id.to_string(), position_ms);
                     Some(UiEvent::Seeked { uri: track_id.to_string(), position_ms })
                 }
                 PlayerEvent::Stopped { .. } => {
+                    hub2.finish_loading();
                     hub2.set_local_stopped(true);
                     Some(UiEvent::Stopped)
                 }
-                PlayerEvent::Unavailable { track_id, .. } => Some(UiEvent::Unavailable { uri: track_id.to_string() }),
+                PlayerEvent::Unavailable { track_id, .. } => {
+                    hub2.finish_loading();
+                    Some(UiEvent::Unavailable { uri: track_id.to_string() })
+                }
                 // Its URI can be another version of the song asked for (relinked), which the
                 // cluster never shows: the song is told by the events that carry the one asked for.
                 PlayerEvent::TrackChanged { .. } => None,
@@ -460,10 +476,12 @@ pub async fn spotify_restore(app: AppHandle, state: State<'_, SpotifyState>) -> 
     // credentials still hold, so it reconnects with them instead of showing the login. The dead
     // engine leaves only once the new one is in: while connecting fails (no network yet), it
     // stays, and revive keeps trying.
-    if slot.as_ref().is_some_and(|e| e.session.is_invalid()) {
+    if let Some(dead) = slot.as_ref().filter(|e| e.session.is_invalid()) {
+        dead.hub.interrupt();
         let old = match open_cache(&app, None)?.credentials() {
             Some(credentials) => {
                 let engine = connect(&app, credentials).await?;
+                engine.hub.take_over(&dead.hub);
                 slot.replace(engine)
             }
             None => slot.take(),

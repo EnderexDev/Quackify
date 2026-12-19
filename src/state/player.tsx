@@ -48,6 +48,7 @@ type Playback = {
 export type QueuedTrack = { uri: string; uid: string; provider: string };
 
 type ConnectView = {
+  recovery: "offline" | "checking" | "loading" | null;
   local_device_id: string;
   active_device_id: string | null;
   devices: Device[];
@@ -259,7 +260,7 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
       });
       if (nextView.playback) {
         setPlaying(nextView.playback.is_playing);
-        setClock(nextView.playback.position_ms, nextView.playback.is_playing);
+        setClock(nextView.playback.position_ms, nextView.playback.is_playing && !nextView.recovery);
         sample();
       } else if (nextView.active_device_id === null) {
         setPlaying(false);
@@ -300,7 +301,7 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
         if (!localIsActive()) return;
         switch (e.kind) {
           case "loading":
-            setClock(0, false);
+            if (!viewRef.current?.recovery || e.uri !== viewRef.current.playback?.track_uri) setClock(0, false);
             break;
           case "playing":
             setPlaying(true);
@@ -380,7 +381,7 @@ export function PlayerProvider({ children, record = true }: { children: ReactNod
       if (!track) return;
       setPlaying(!playing);
       if (playing) setClock(value.position(), false);
-      else setClock(clock.current.ms, true);
+      else setClock(clock.current.ms, !viewRef.current?.recovery);
       (playing ? play.pause() : play.resume()).catch(failed);
     },
     seek: (ms) => {

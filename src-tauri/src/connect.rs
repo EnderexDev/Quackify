@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use http::{header, HeaderMap, HeaderValue, Method};
 use librespot_connect::{LoadContextOptions, LoadRequest, LoadRequestOptions, Options, PlayingTrack, Spirc};
-use librespot_playback::mixer::Mixer;
+use librespot_playback::{mixer::Mixer, player::Player};
 use librespot_core::{dealer::protocol::Message, session::Session, spotify_uri::SpotifyUri, error::ErrorKind};
 use librespot_metadata::{Episode, Metadata, Track};
 use librespot_protocol::connect::ClusterUpdate;
@@ -20,6 +20,8 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
 const REFRESH_DEBOUNCE: Duration = Duration::from_millis(250);
+// Sample the decoder at the cluster refresh cadence, without triggering any network reads.
+pub const POSITION_INTERVAL: Duration = REFRESH_DEBOUNCE;
 // The device registers itself shortly after start, and the server does not tell the device
 // about its own registration: read the cluster again after this long.
 const SETTLE_REREAD: Duration = Duration::from_secs(3);
@@ -121,6 +123,72 @@ pub struct ConnectView {
     active_device_id: Option<String>,
     devices: Vec<Device>,
     playback: Option<Playback>,
+    // While recovering, is_playing is the user's intent. The clock stays frozen.
+    recovery: Option<Recovery>,
+}
+
+#[derive(Serialize, Clone, Copy, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Recovery {
+    Offline,
+    Checking,
+    Loading,
+}
+
+struct AudioPosition {
+    uri: String,
+    ms: u64,
+    at: Instant,
+}
+
+impl ConnectView {
+    fn local(&self) -> bool {
+        self.active_device_id.as_ref() == Some(&self.local_device_id)
+    }
+
+    fn advance(&mut self, elapsed: Duration) {
+        if self.recovery.is_none() && let Some(p) = self.playback.as_mut().filter(|p| p.is_playing) {
+            p.position_ms = p.position_ms.saturating_add(elapsed.as_millis() as u64);
+            if p.duration_ms > 0 {
+                p.position_ms = p.position_ms.min(p.duration_ms);
+            }
+        }
+    }
+
+    // Only the local decoder knows how much audio actually played. A slow cluster
+    // response can be seconds behind it, even when it names the right song.
+    fn sync_audio(&mut self, audio: Option<&AudioPosition>, now: Instant) {
+        if self.local() && let Some(p) = &mut self.playback
+            && let Some(audio) = audio.filter(|a| a.uri == p.track_uri)
+        {
+            p.position_ms = audio.ms;
+            self.advance(now.saturating_duration_since(audio.at).min(POSITION_INTERVAL));
+        }
+    }
+
+    fn interrupt(&mut self, elapsed: Duration, audio: Option<&AudioPosition>) {
+        if self.local() && self.playback.as_ref().is_some_and(|p| p.is_playing || self.recovery.is_some()) {
+            self.advance(elapsed);
+            self.recovery = Some(Recovery::Offline);
+            // No extrapolation across a stall, including the time spent detecting it.
+            self.sync_audio(audio, Instant::now());
+        }
+    }
+
+    fn recovery_for(&self, cluster: &Self) -> Option<Recovery> {
+        // A different device took over. The new session must leave it alone.
+        if cluster.active_device_id.is_some() && !cluster.local() { None } else { self.recovery }
+    }
+
+    fn set_recovery_intent(&mut self, playing: bool) -> bool {
+        if matches!(self.recovery, Some(Recovery::Offline | Recovery::Checking))
+            && let Some(p) = &mut self.playback
+        {
+            p.is_playing = playing;
+            return true;
+        }
+        false
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -157,6 +225,7 @@ pub struct Hub {
     app: AppHandle,
     session: Session,
     spirc: Arc<Spirc>,
+    player: std::sync::Weak<Player>,
     mixer: Arc<dyn Mixer>,
     // View and the moment it was captured, under one lock so snapshots never mix timestamps.
     view: StdMutex<(ConnectView, Instant)>,
@@ -171,6 +240,8 @@ pub struct Hub {
     // The song this app's player last loaded, and when: while it plays here it is the truth,
     // and a cluster that still shows another one is behind.
     local_track: StdMutex<Option<(String, Instant)>>,
+    audio_position: StdMutex<Option<AudioPosition>>,
+    retired: AtomicBool,
     // One cluster read at a time, in order, so an older answer never overwrites a newer one.
     refreshing: tokio::sync::Mutex<()>,
     // Queue edits one at a time, each on the queue the previous one left. It holds the songs
@@ -194,7 +265,7 @@ enum Target {
 }
 
 impl Hub {
-    pub fn start(app: AppHandle, session: Session, spirc: Arc<Spirc>, mixer: Arc<dyn Mixer>) -> Arc<Self> {
+    pub fn start(app: AppHandle, session: Session, spirc: Arc<Spirc>, mixer: Arc<dyn Mixer>, player: &Arc<Player>) -> Arc<Self> {
         let hub = Arc::new(Self {
             app,
             view: StdMutex::new((
@@ -206,12 +277,15 @@ impl Hub {
             )),
             session,
             spirc,
+            player: Arc::downgrade(player),
             mixer,
             now_playing: StdMutex::new(None),
             wanted_track: StdMutex::new(None),
             refresh_pending: AtomicBool::new(false),
             local_stopped: AtomicBool::new(false),
             local_track: StdMutex::new(None),
+            audio_position: StdMutex::new(None),
+            retired: AtomicBool::new(false),
             refreshing: tokio::sync::Mutex::new(()),
             editing_queue: tokio::sync::Mutex::new(Vec::new()),
             track_cache: StdMutex::new(Default::default()),
@@ -248,13 +322,7 @@ impl Hub {
             let guard = lock(&self.view);
             (guard.0.clone(), guard.1)
         };
-        let elapsed = read_at.elapsed().as_millis() as u64;
-        if let Some(p) = view.playback.as_mut().filter(|p| p.is_playing) {
-            p.position_ms = p.position_ms.saturating_add(elapsed);
-            if p.duration_ms > 0 {
-                p.position_ms = p.position_ms.min(p.duration_ms);
-            }
-        }
+        view.advance(read_at.elapsed());
         view
     }
 
@@ -271,7 +339,7 @@ impl Hub {
     /// Re-reads the cluster soon; a burst of triggers costs one read. A trigger that lands while
     /// a read is in flight schedules one more read, which waits for the first to finish.
     pub fn schedule_refresh(self: &Arc<Self>) {
-        if self.refresh_pending.swap(true, Ordering::SeqCst) {
+        if self.retired() || self.refresh_pending.swap(true, Ordering::SeqCst) {
             return;
         }
         let hub = self.clone();
@@ -281,6 +349,10 @@ impl Hub {
             hub.refresh_pending.store(false, Ordering::SeqCst);
             if let Err(e) = hub.refresh().await {
                 log::warn!("connect: cluster read failed: {e}");
+                if lock(&hub.view).0.recovery == Some(Recovery::Checking) {
+                    tokio::time::sleep(SETTLE_REREAD).await;
+                    hub.schedule_refresh();
+                }
             }
         });
     }
@@ -327,23 +399,45 @@ impl Hub {
             });
         }
 
-        if let Some(p) = &view.playback {
-            *lock(&self.last_playback) = Some((p.clone(), Instant::now()));
-        }
-        let track = view.playback.as_ref().map(|p| p.track_uri.clone());
         let changed = {
             let mut current = lock(&self.view);
+            if self.retired() {
+                return Ok(());
+            }
+            // A local device with our id can still be the old session. Use the
+            // cluster to detect a transfer, never to replace the frozen position.
+            match current.0.recovery_for(&view) {
+                Some(Recovery::Checking) => {
+                    if let Some(p) = &current.0.playback {
+                        self.load_saved(p, p.track_uri.clone(), p.position_ms, true, p.is_playing)?;
+                        log::info!("connect: restoring at {} ms, playing={}", p.position_ms, p.is_playing);
+                        current.0.recovery = Some(Recovery::Loading);
+                    }
+                    return Ok(());
+                }
+                Some(Recovery::Loading) => return Ok(()),
+                _ => {}
+            }
+            let now = Instant::now();
+            if !self.local_stopped.load(Ordering::SeqCst) {
+                view.sync_audio(lock(&self.audio_position).as_ref(), now);
+            }
+            if let Some(p) = &view.playback {
+                *lock(&self.last_playback) = Some((p.clone(), now));
+            }
             let changed = current.0 != view;
             current.0 = view.clone();
-            current.1 = Instant::now();
+            current.1 = now;
+            if changed {
+                let _ = self.app.emit("connect", &view);
+            }
             changed
         };
         if changed {
-            let _ = self.app.emit("connect", &view);
             self.publish_media();
         }
-        if let Some(uri) = track {
-            self.announce_track(uri);
+        if let Some(p) = view.playback {
+            self.announce_track(p.track_uri);
         }
         Ok(())
     }
@@ -428,7 +522,7 @@ impl Hub {
             hub.cache_insert(np.clone());
             // Checked and published under one lock, so a newer track cannot be overwritten.
             let wanted = lock(&hub.wanted_track);
-            if wanted.as_deref() != Some(uri.as_str()) {
+            if hub.retired() || wanted.as_deref() != Some(uri.as_str()) {
                 return;
             }
             *lock(&hub.now_playing) = Some(np.clone());
@@ -529,50 +623,102 @@ impl Hub {
         }
     }
 
-    /// A new connection after the old one dropped: it starts with what the old one last showed,
-    /// and takes the music back if it was playing here and no other device took it meanwhile.
-    pub fn take_over(self: &Arc<Self>, resume: Option<Playback>, was_playing_here: bool) {
-        let Some(p) = resume else { return };
-        *lock(&self.last_playback) = Some((p, Instant::now()));
-        if !was_playing_here {
-            return;
+    pub fn retired(&self) -> bool {
+        self.retired.load(Ordering::SeqCst)
+    }
+
+    pub fn note_audio(&self, uri: String, ms: u32) {
+        *lock(&self.audio_position) = Some(AudioPosition { uri, ms: ms.into(), at: Instant::now() });
+    }
+
+    pub fn finish_loading(&self) {
+        let mut current = lock(&self.view);
+        if current.0.recovery == Some(Recovery::Loading) {
+            current.0.recovery = None;
+            current.1 = Instant::now();
         }
-        let hub = self.clone();
-        tauri::async_runtime::spawn(async move {
-            {
-                let _turn = hub.refreshing.lock().await;
-                if let Err(e) = hub.refresh().await {
-                    log::warn!("connect: cluster read after reconnecting failed: {e}");
-                }
-            }
-            // The cluster can still name this device id as active: that is the dead session's
-            // playback, which the new spirc does not hold, so only another device stops the
-            // take-back. resume() would send play to a spirc that is not active and drop it
-            // (09/12/26 drop test: the device stayed with nothing active and Discord stopped).
-            let taken = {
-                let guard = lock(&hub.view);
-                guard.0.active_device_id.as_ref().is_some_and(|a| *a != guard.0.local_device_id)
-            };
-            if taken {
-                log::info!("connect: another device took the music while reconnecting");
+    }
+
+    pub fn interrupt(&self) {
+        {
+            let mut current = lock(&self.view);
+            if self.retired.swap(true, Ordering::SeqCst) {
                 return;
             }
-            let restored = match hub.resume_point() {
-                Some(p) => hub.restore(&p, p.track_uri.clone(), p.position_ms, true),
-                None => Err(NOTHING_TO_RESUME.to_string()),
-            };
-            match restored {
-                Ok(()) => log::info!("connect: took the music back after reconnecting"),
-                Err(e) => log::warn!("connect: music not taken back after reconnecting: {e}"),
+            // Buffered audio can outlive the session. Stop is also safe if the
+            // decoder already stopped, and this player will never be reused.
+            if let Some(player) = self.player.upgrade() {
+                player.stop();
             }
-        });
+            let elapsed = current.1.elapsed();
+            current.0.interrupt(elapsed, lock(&self.audio_position).as_ref());
+            if current.0.recovery.is_none() {
+                return;
+            }
+            let _ = self.app.emit("connect", &current.0);
+        }
+        self.publish_media();
+    }
+
+    // Copy intent only when the replacement is ready. A pause during any
+    // of the network retries must win over the state at disconnect.
+    pub fn take_over(self: &Arc<Self>, old: &Hub) {
+        let mut view = old.view();
+        if view.recovery == Some(Recovery::Offline) {
+            view.recovery = Some(Recovery::Checking);
+            *lock(&self.now_playing) = old.now_playing();
+            // Until the first live playback arrives, an inactive cluster can
+            // still leave Play needing a saved position. Never age it offline.
+            if let Some(mut p) = view.playback.clone() {
+                p.is_playing = false;
+                *lock(&self.last_playback) = Some((p, Instant::now()));
+            }
+            *lock(&self.view) = (view, Instant::now());
+            self.schedule_refresh();
+        } else if let Some(p) = old.resume_point() {
+            *lock(&self.last_playback) = Some((p, Instant::now()));
+        }
+    }
+
+    fn recovery_intent(&self, playing: bool) -> bool {
+        if self.session.is_invalid() {
+            self.interrupt();
+        }
+        {
+            let mut current = lock(&self.view);
+            if !current.0.set_recovery_intent(playing) {
+                return false;
+            }
+            let _ = self.app.emit("connect", &current.0);
+        }
+        self.publish_media();
+        true
+    }
+
+    fn local_playback(&self, playing: bool) -> Result<(), String> {
+        if self.recovery_intent(playing) {
+            return Ok(());
+        }
+        let result = if playing { self.spirc.play() } else { self.spirc.pause() };
+        if result.is_err() {
+            // The command channel can close before the session watcher wakes.
+            self.interrupt();
+            if self.recovery_intent(playing) {
+                return Ok(());
+            }
+        }
+        self.local(result)
     }
 
     /// Loads `track_uri` of the last playback on this device, from `position_ms`, playing. A
     /// song from the playback's album or playlist loads in it; one queued by hand loads alone.
     fn restore(self: &Arc<Self>, from: &Playback, track_uri: String, position_ms: u64, in_context: bool) -> Result<(), String> {
+        self.load_saved(from, track_uri, position_ms, in_context, true)
+    }
+
+    fn load_saved(&self, from: &Playback, track_uri: String, position_ms: u64, in_context: bool, start_playing: bool) -> Result<(), String> {
         let options = LoadRequestOptions {
-            start_playing: true,
+            start_playing,
             seek_to: position_ms.min(u64::from(u32::MAX)) as u32,
             context_options: Some(Modes { shuffle: from.shuffle, repeat: from.repeat }.load_options()),
             playing_track: None,
@@ -592,7 +738,6 @@ impl Hub {
                 LoadRequestOptions { playing_track: Some(PlayingTrack::Index(0)), ..options },
             ),
         };
-        log::info!("connect: no device active, loading the last playback here");
         self.local(self.spirc.activate())?;
         self.local(self.spirc.load(request))
     }
@@ -601,7 +746,7 @@ impl Hub {
         match self.target() {
             // Nothing plays: there is nothing to pause.
             Target::Local if self.inactive() => Ok(()),
-            Target::Local => self.local(self.spirc.pause()),
+            Target::Local => self.local_playback(false),
             Target::Remote(to) => self.remote_command(&to, json!({ "endpoint": "pause" })).await,
         }
     }
@@ -612,6 +757,9 @@ impl Hub {
     /// song ends before the next one arrives, then plays that one a second later, and the page
     /// showed "paused at 0:00" over the music (05/12/26).
     pub fn set_local_stopped(self: &Arc<Self>, stopped: bool) {
+        if stopped {
+            *lock(&self.audio_position) = None;
+        }
         if self.local_stopped.swap(stopped, Ordering::SeqCst) != stopped {
             self.schedule_refresh();
         }
@@ -647,7 +795,7 @@ impl Hub {
                 let p = self.resume_point().ok_or(NOTHING_TO_RESUME)?;
                 self.restore(&p, p.track_uri.clone(), p.position_ms, true)
             }
-            Target::Local => self.local(self.spirc.play()),
+            Target::Local => self.local_playback(true),
             Target::Remote(to) => self.remote_command(&to, json!({ "endpoint": "resume" })).await,
         }
     }
@@ -1209,6 +1357,7 @@ pub fn parse_cluster(c: &Value, local_device_id: &str) -> ConnectView {
         active_device_id: active,
         devices,
         playback,
+        recovery: None,
     }
 }
 
@@ -1362,6 +1511,68 @@ mod tests {
         assert_eq!(parse_cluster(&c, "me").playback.unwrap().position_ms, 1000);
         c["active_device_id"] = json!("");
         assert!(parse_cluster(&c, "me").playback.is_none());
+    }
+
+    fn local_sample() -> (ConnectView, AudioPosition) {
+        let mut view = parse_cluster(&sample(), "pc");
+        let p = view.playback.as_mut().unwrap();
+        p.track_uri = "spotify:track:fake-local".into();
+        let audio = AudioPosition { uri: p.track_uri.clone(), ms: 47_000, at: Instant::now() };
+        (view, audio)
+    }
+
+    #[test]
+    fn late_cluster_reads_follow_the_local_decoder_including_a_backward_seek() {
+        let (mut view, mut audio) = local_sample();
+        view.sync_audio(Some(&audio), audio.at + Duration::from_millis(100));
+        assert_eq!(view.playback.as_ref().unwrap().position_ms, 47_100);
+        audio.ms = 11_000;
+        view.sync_audio(Some(&audio), audio.at);
+        assert_eq!(view.playback.as_ref().unwrap().position_ms, 11_000);
+        audio.uri = "spotify:track:fake-other".into();
+        audio.ms = 4_000;
+        view.sync_audio(Some(&audio), audio.at);
+        assert_eq!(view.playback.unwrap().position_ms, 11_000);
+    }
+
+    #[test]
+    fn an_outage_freezes_the_audio_position_and_keeps_pause_through_retries() {
+        let (mut view, audio) = local_sample();
+        view.interrupt(Duration::from_secs(3), Some(&audio));
+        assert_eq!(view.recovery, Some(Recovery::Offline));
+        assert!(view.playback.as_ref().unwrap().is_playing);
+        view.advance(Duration::from_secs(10));
+        assert!(view.set_recovery_intent(false));
+        view.advance(Duration::from_secs(19));
+        view.recovery = Some(Recovery::Checking);
+        // Even a stale cluster naming our own id must not replace the saved track.
+        assert_eq!(view.recovery_for(&parse_cluster(&sample(), "pc")), Some(Recovery::Checking));
+        assert_eq!(view.recovery_for(&ConnectView::default()), Some(Recovery::Checking));
+        let p = view.playback.as_ref().unwrap();
+        assert!(!p.is_playing);
+        assert_eq!((p.track_uri.as_str(), p.position_ms), ("spotify:track:fake-local", 47_000));
+        assert!(view.set_recovery_intent(true));
+        view.advance(Duration::from_secs(2));
+        assert_eq!(view.playback.as_ref().unwrap().position_ms, 47_000);
+        assert!(view.playback.as_ref().unwrap().is_playing);
+        view.recovery = Some(Recovery::Loading);
+        assert!(!view.set_recovery_intent(false), "the new player now owns pause");
+    }
+
+    #[test]
+    fn another_device_wins_during_recovery_and_never_uses_local_progress() {
+        let (mut view, audio) = local_sample();
+        view.interrupt(Duration::ZERO, Some(&audio));
+        view.recovery = Some(Recovery::Checking);
+        let mut remote = view.clone();
+        remote.active_device_id = Some("phone".into());
+        remote.recovery = None;
+        remote.playback.as_mut().unwrap().position_ms = 9_000;
+        remote.sync_audio(Some(&audio), audio.at);
+        remote.interrupt(Duration::from_secs(2), Some(&audio));
+        assert_eq!(remote.recovery, None);
+        assert_eq!(view.recovery_for(&remote), None);
+        assert_eq!(remote.playback.unwrap().position_ms, 9_000);
     }
 
     #[test]

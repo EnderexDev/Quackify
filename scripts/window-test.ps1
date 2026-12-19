@@ -71,6 +71,7 @@ param(
   # "layout": the main window's layout (LayoutRun), apart from the title bar checks.
   # "rail": the rail's pinned covers and their open ring (RailRingRun).
   # "player": the player with a fake song, episode and other device playing (PlayerRun).
+  # "recovery": an interrupted song, a like and a pause before reconnecting (RecoveryRun).
   # "blur": a measurement, not in the default list: the frame cost of blurred cards, and the app as shipped (BlurRun).
   # "outside": a press on the title bar closes every popup that closes on a click outside (OutsideRun).
   # "home": the Home page over a faked local history (HomeRun).
@@ -1451,7 +1452,7 @@ JSON.stringify((() => {
       const local = { ...LOCAL, volume: o.volume ?? LOCAL.volume, is_active: !o.remote };
       const phone = { ...PHONE, is_active: !!o.remote };
       const view = {
-        local_device_id: LOCAL.id, active_device_id: o.remote ? PHONE.id : LOCAL.id, devices: [local, phone],
+        local_device_id: LOCAL.id, active_device_id: o.remote ? PHONE.id : LOCAL.id, devices: [local, phone], recovery: o.recovery || null,
         playback: {
           track_uri: t.uri, context_uri: o.context || (kind === "episode" ? t.album.uri : "spotify:playlist:0qtfake000000000playlist"),
           index: o.index ?? 3, is_playing: o.playing !== false, position_ms: o.pos ?? 98000, duration_ms: t.duration_ms,
@@ -1654,6 +1655,30 @@ JSON.stringify((() => {
     }
     PlayerClicks
     SetSize 1280 800
+  }
+
+  function RecoveryRun {
+    SetSize 1280 800
+    Reload (FakePlayingCfg) ".playerbar"
+    FakePlaying @{ pos = 41000 } | Out-Null
+    if (-not (RecorderLive)) { Check "recovery" "recorder live" $false; return }
+    $clock = "document.querySelector('.playerbar .time').textContent"
+    Check "recovery" "clock runs before disconnect" (WaitFor "$clock !== '0:41'" 4) (Eval $clock)
+    $heart = "document.querySelector('.playerbar .pb-like')"
+    RecCheck "remove test like" $heart "spotify_query .*removeFromLibrary"
+    FakePlaying @{ pos = 47000; recovery = "offline" } | Out-Null
+    RecCheck "like while disconnected" $heart "spotify_query .*addToLibrary"
+    Start-Sleep -Milliseconds 1200
+    Check "recovery" "clock frozen during outage" ((Eval $clock) -eq "0:47") (Eval $clock)
+    RecCheck "pause while disconnected" "document.querySelector('.playerbar .pb-play')" "spotify_pause"
+    FakePlaying @{ pos = 47000; recovery = "checking"; playing = $false } | Out-Null
+    Eval "__qtEmit('player-event', {kind:'loading', uri:__qtFake.items.track.uri})" | Out-Null
+    Start-Sleep -Milliseconds 450
+    Check "recovery" "reload keeps pause and position" (Eval "!!document.querySelector('.playerbar.paused') && $clock === '0:47'") (Eval $clock)
+    FakePlaying @{ pos = 47000; playing = $false } | Out-Null
+    RecCheck "play after reconnect" "document.querySelector('.playerbar .pb-play')" "spotify_resume"
+    FakePlaying @{ pos = 47000 } | Out-Null
+    Check "recovery" "clock runs after reconnect" (WaitFor "$clock !== '0:47'" 4) (Eval $clock)
   }
 
   # Every control of the player fires its command (recorded, never sent), at 1280x800.
@@ -2603,6 +2628,7 @@ JSON.stringify(Object.fromEntries([['jam-pop', '18px'], ['tooltip', '10px'], ['s
     if ($Screens -contains "layout") { LayoutRun }
     if ($Screens -contains "rail") { RailRingRun }
     if ($Screens -contains "player") { PlayerRun }
+    if ($Screens -contains "recovery") { RecoveryRun }
     if ($Screens -contains "blur") { BlurRun }
     if ($Screens -contains "home") { HomeRun }
     if ($Screens -contains "entry") { EntryRun }
