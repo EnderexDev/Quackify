@@ -75,9 +75,17 @@ try {
     const tabs = page.locator(".music-nav .tabs button");
     assert.deepEqual(await tabs.allTextContents(), ["Início", "Buscar", "Biblioteca"]);
     assert.equal(await page.locator(".rail").count(), 0);
+    const sleeve = page.locator(".sleeve");
+    await sleeve.hover();
+    assert.equal(await sleeve.locator(".vinyl").count(), 0);
+    assert.equal(await sleeve.locator(".cover").count(), 1);
     const bounds = await page.evaluate(() => {
       const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const art = box(".sleeve .cover");
+      const stage = box(".record-stage");
       return [
+        art.left >= box(".record-copy").right && art.right <= stage.right,
+        art.top >= stage.top && art.bottom <= stage.bottom,
         box(".brand").right <= box(".music-nav").left,
         box(".music-nav").right <= box(".avatar-btn").left,
         box(".main").bottom <= box(".playerbar").top,

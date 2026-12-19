@@ -591,28 +591,17 @@
 .sleeve {
   width: clamp(158px, 18.6cqw, 223px);
   position: absolute;
-  right: 17%;
-  transform: rotate(-7deg);
-  isolation: isolate;
-  filter: drop-shadow(0 11px 14px #12041777);
+  left: 77%;
+  transform: translateX(-50%) rotate(-4.5deg);
 }
-.sleeve .cover { display: block; width: 100%; aspect-ratio: 1; border-radius: 7px }
-.sleeve .cover-empty { display: grid; background: var(--glass-strong) }
-.vinyl {
-  position: absolute;
-  top: 1%;
-  left: 42%;
-  width: 98%;
+.sleeve .cover {
+  display: block;
+  width: 100%;
   aspect-ratio: 1;
-  border-radius: 50%;
-  background: radial-gradient(circle,#241920 0 2%,var(--accent) 2.4% 19%,#242027 19.5% 21%,transparent 21.5%),
-    repeating-radial-gradient(circle,#0004 0px,transparent 1px,#fff1 2px),
-    conic-gradient(#101015,#39313c,#0d0c0f 18%,#16131b 32%,#57505c 42%,#0a090e 50%,#242328 78%,#08070b);
-  z-index: -1;
-  border: 1px solid #fff3;
-  transition: left var(--t-mid) var(--ease-out);
+  border-radius: 4%;
+  box-shadow: 0 1px 3px #16071632, 0 15px 20px -8px #290c2a57, 0 26px 26px -16px #2c102621;
 }
-.sleeve:hover .vinyl { left: 51% }
+.sleeve .cover-empty { display: grid; background: var(--glass-strong) }
 .record-heading { justify-content: space-between; margin-bottom: 6px }
 .record-heading h2 { font-size: 16px; letter-spacing: -.52px; margin: 0; font-weight: 750 }
 .record-heading button { color: var(--muted); font-size: 11px }

@@ -87,7 +87,6 @@ export function RecordStage({ title, subtitle, image, label, action, playing, on
         </div>
       </div>
       <button className="sleeve" aria-label={title} onClick={onOpen} onContextMenu={onMore}>
-        <span className="vinyl" />
         <Cover src={image} />
       </button>
     </div>
