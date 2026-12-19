@@ -2,6 +2,10 @@
 Tests the app's frameless window (its own title bar and window buttons) without touching the
 person at this PC.
 
+The layout and navigation probes below are for builds with the old rail. For Fita's tabs,
+floating library, search and queue, run scripts/fita-test.mjs against the built frontend.
+That check uses mocked playback and does not exercise native window management.
+
 THE RULE, above everything else in this file and in any copy of it:
   - Never move the real mouse, never send a real key (no SendInput, mouse_event, SetCursorPos,
     SendKeys), never steal focus (no SetForegroundWindow, no activating ShowWindow on the user's

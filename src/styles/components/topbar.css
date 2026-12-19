@@ -1,5 +1,4 @@
-/* Title bar: the logo, back and forward and the path of the page on the left, the search pill
-   in the middle of the window, the avatar menu and the window buttons on the right. */
+/* The title bar centres the navigation tabs between history and window controls. */
 
 .topbar {
   grid-area: top;
