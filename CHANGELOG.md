@@ -7,6 +7,8 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ## [Unreleased]
 
+## [1.0.18] - 2026-12-19
+
 ### Fixed
 - **playback:** when Spotify disconnects, the progress bar stops at the last audio position. Pausing while Quackify reconnects keeps the song paused. Late updates from Spotify no longer move the local clock back several seconds.
 
@@ -322,7 +324,8 @@ First tagged release: a Tauri 2 desktop client for Spotify (librespot playback, 
 - **release:** `npm run release` builds, signs and publishes a version (`scripts/release.mjs`). `npm run app:build` makes the official installer (NSIS only).
 - **tests:** `bench/` runs the app in a browser with Tauri mocked for React profiling. Rust tests cover the cluster parser, the meter, the waveform decoder, the Jam and Discord limits and the listening reports.
 
-[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.17...HEAD
+[Unreleased]: https://github.com/EnderexDev/Quackify/compare/v1.0.18...HEAD
+[1.0.18]: https://github.com/EnderexDev/Quackify/compare/v1.0.17...v1.0.18
 [1.0.17]: https://github.com/EnderexDev/Quackify/compare/v1.0.16...v1.0.17
 [1.0.16]: https://github.com/EnderexDev/Quackify/compare/v1.0.15...v1.0.16
 [1.0.15]: https://github.com/EnderexDev/Quackify/compare/v1.0.14...v1.0.15
