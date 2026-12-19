@@ -11,8 +11,7 @@ import { PeekLayer } from "./components/Peek";
 import { PlayerBar } from "./components/PlayerBar";
 import { QueuePanel } from "./components/Queue";
 import { NewPlaylistHost } from "./components/NewPlaylist";
-import { Rail } from "./components/Rail";
-import { Sidebar } from "./components/Sidebar";
+
 import { useCinemaAuto } from "./state/cinemaAuto";
 import { clearJam } from "./state/jam";
 import { newPlaylist } from "./state/newPlaylist";
@@ -249,11 +248,8 @@ function useOnline(): boolean {
   return online;
 }
 
-// Below 1200px wide the right-hand panel opens over the page; below 1100px Your Library
-// collapses into the rail and the player turns compact (the CSS has the same widths).
+// Below 1200px the queue slides over the page.
 const NARROW = "(max-width: 1199px)";
-const COMPACT = "(max-width: 1099px)";
-const SIDEBAR_KEY = "sidebarCollapsed";
 
 function Shell({ name, image, onLogout }: { name: string; image: string | null; onLogout: () => void }) {
   const nav = useNav();
@@ -272,25 +268,18 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
 
   const online = useOnline();
   const narrow = useMedia(NARROW);
-  const compact = useMedia(COMPACT);
-  // Ctrl B: null follows the window's width; true or false is a choice that differs from it.
-  const [sideChoice, setSideChoice] = useState<boolean | null>(() => {
-    const saved = readStorage(SIDEBAR_KEY);
-    return saved === null ? null : saved === "1";
-  });
-  const collapsed = sideChoice ?? compact;
-  const toggleSidebar = () => {
-    const next = !collapsed;
-    const choice = next === compact ? null : next;
-    setSideChoice(choice);
-    writeStorage(SIDEBAR_KEY, choice === null ? null : choice ? "1" : "0");
-  };
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const toggleSidebar = () => setLibraryOpen((v) => !v);
+  useEffect(() => setLibraryOpen(false), [route]);
 
   // The palette starts from the search shown, if any.
   const [palette, setPalette] = useState<string | null>(null);
-  const openPalette = () => setPalette(route.page === "search" ? route.term : "");
+  const openPalette = () => {
+    setLibraryOpen(false);
+    setPalette(route.page === "search" ? route.term : "");
+  };
 
-  const app = useMemo(() => ({ openPalette, toggleSidebar }), [route, collapsed, compact]);
+  const app = useMemo(() => ({ openPalette, toggleSidebar }), [route]);
   const shortcuts = useShortcuts(getPlayer, nav, panel, togglePanel, app);
   useEffect(() => {
     const open = () => setPalette("");
@@ -351,7 +340,7 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
             { label: t("Your profile"), run: () => nav.go({ page: "user", uri: "me" }) },
             { label: t("Queue"), keys: "Alt Shift Q", run: () => togglePanel("queue") },
             { label: t("New playlist"), keys: "Ctrl N", run: () => newPlaylist() },
-            { label: collapsed ? t("Expand Your Library") : t("Collapse Your Library"), keys: "Ctrl B", run: toggleSidebar },
+            { label: !libraryOpen ? t("Expand Your Library") : t("Collapse Your Library"), keys: "Ctrl B", run: toggleSidebar },
             { label: t("Mini player"), keys: "Ctrl M", run: toggleMini },
             { label: t("Cinema mode"), keys: "F11", run: toggleCinema },
             { label: t("Theme: System"), run: () => setTheme("system") },
@@ -360,23 +349,23 @@ function Shell({ name, image, onLogout }: { name: string; image: string | null; 
             { label: t("Keyboard shortcuts"), keys: "Ctrl /", run: shortcuts.openList },
           ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [palette !== null, nav, collapsed, compact, panel, shortcuts.openList],
+    [palette !== null, nav, libraryOpen, panel, shortcuts.openList],
   );
 
   const key = routeKey;
   return (
     <>
+      <div className="ribbon" aria-hidden />
       <Aura />
       <div
-        className={`shell ${panel && !narrow ? "with-queue" : ""} ${collapsed ? "side-collapsed" : ""} ${compact ? "compact" : ""} ${cinema ? "under-cinema" : ""}`}
+        className={`shell ${panel && !narrow ? "with-queue" : ""} ${cinema ? "under-cinema" : ""}`}
       >
-        <TopBar name={name} image={image} onLogout={onLogout} onSearch={openPalette} onShortcuts={shortcuts.openList} />
-        <Rail collapsed={collapsed} onSearch={openPalette} onExpand={toggleSidebar} />
-        {!collapsed && <Sidebar />}
+        <TopBar name={name} image={image} onLogout={onLogout} onSearch={openPalette} onShortcuts={shortcuts.openList}
+          libraryOpen={libraryOpen} onLibrary={setLibraryOpen} />
         {/* No panel of its own: the page sits on the aura, each of its blocks a floating card. */}
         <main ref={setMain} className="main" key={route.page === "search" ? "search" : key}>
           <Suspense fallback={<Loading />}>
-            {route.page === "home" && <Home name={name} />}
+            {route.page === "home" && <Home name={name} onQueue={() => setPanel("queue")} />}
             {route.page === "explore" && <ExploreView />}
             {route.page === "search" && <Search term={route.term} tab={route.tab} />}
             {route.page === "collection" && <Collection uri={route.uri} />}

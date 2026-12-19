@@ -1,0 +1,112 @@
+@font-face {
+  font-family: "DM Sans";
+  font-weight: 400 900;
+  font-display: swap;
+  src: url("/DM-Sans.woff2") format("woff2");
+}
+
+:root {
+  --kit-titlebar-h: 74px;
+  --kit-r-panel: 18px;
+  --kit-shadow-color: #07031225;
+  --gutter: clamp(14px, 2.1vw, 32px);
+  --nav: #16111ec4;
+  --active: #fcfbff;
+  --active-text: #141318;
+  --ribbon-shade: linear-gradient(90deg, #090612a3, transparent 71%),
+    linear-gradient(0deg, #0d0b14, transparent 68%);
+}
+
+:root[data-theme="light"] {
+  --nav: #fffc;
+  --active: #20192b;
+  --active-text: #fff;
+  --ribbon-shade: linear-gradient(90deg, #fffef7d9, #fff8 76%),
+    linear-gradient(0deg, var(--bg), transparent 68%);
+}
+
+.ribbon {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: var(--bg);
+}
+
+.ribbon::before,
+.ribbon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+
+.ribbon::before {
+  height: 92%;
+  opacity: .94;
+  background: url("/ribbon.svg") center top / cover no-repeat;
+  mask-image: linear-gradient(black 32%, transparent);
+}
+
+.ribbon::after {
+  background: var(--ribbon-shade);
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  justify-self: center;
+  padding: 4px;
+  gap: 2px;
+  border-radius: 100px;
+  background: var(--nav);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 #ffffff0d, 0 8px 25px var(--kit-shadow-color);
+}
+
+:is(.tabs > button, .tabs > div > button) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 31px;
+  border-radius: 30px;
+  padding: 6px 13px;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: -.15px;
+}
+
+:is(.tabs > button, .tabs > div > button):hover {
+  background: var(--surface-3);
+}
+
+:is(.tabs > button, .tabs > div > button)[aria-current="page"] {
+  background: var(--active);
+  color: var(--active-text);
+}
+
+.window-controls .kit-icon-btn {
+  background: transparent;
+  border-color: transparent;
+}
+
+.window-controls .kit-icon-btn:not(.close):hover {
+  background: var(--surface-3);
+}
+
+.kit-title {
+  font-size: clamp(30px, 4vw, 50px);
+  font-weight: 800;
+  letter-spacing: -.055em;
+}
+
+.kit-title .kit-dim {
+  color: inherit;
+  opacity: .8;
+}
+
+/* Text and search controls outside a card need a darker backdrop on the secondary screens. */
+#root:has(.shell .main):not(:has(.main .home)) .ribbon::after {
+  background: linear-gradient(color-mix(in srgb, var(--bg) 60%, transparent) 0 100%),
+    var(--ribbon-shade);
+}

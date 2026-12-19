@@ -618,3 +618,26 @@
 .card.dragged {
   opacity: 0.4;
 }
+
+/* One row from cover to volume. Keep the transport and progress as separate controls. */
+.shell .playerbar {
+  grid-template-columns: minmax(175px, 21%) minmax(0,1fr) auto;
+  gap: 16px;
+  border-radius: 17px;
+  padding-inline: 14px;
+}
+.shell .playerbar::before {
+  background: linear-gradient(100deg, #301c39, color-mix(in srgb, var(--aura) 20%, #201d2c));
+}
+.shell .playerbar.paused::before { filter: none }
+.shell .playerbar .pb-cover-btn { width: 34px; height: 34px }
+.playerbar .pb-title { font-size: 12px; font-weight: 750 }
+.playerbar .pb-artists, .playerbar .pb-lyric { font-size: 11px }
+.playerbar .pb-left { gap: 8px }
+.playerbar .pb-center { flex-direction: row; gap: 12px }
+.playerbar .pb-buttons { gap: 12px }
+.shell .playerbar .pb-play { width: 34px; height: 34px }
+.playerbar .pb-progress { min-width: 0; gap: 5px; max-width: none }
+.shell .playerbar .time { display: block; font-size: 11px; min-width: 32px }
+.shell .playerbar .slider.volume { display: flex; width: clamp(54px, 6vw, 90px) }
+.playerbar .pb-right { gap: 9px }

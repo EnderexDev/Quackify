@@ -10,9 +10,7 @@
   justify-content: center;
   gap: 14px;
   padding: 24px;
-  background:
-    radial-gradient(ellipse 55% 60% at 50% 48%, color-mix(in srgb, var(--accent) 34%, transparent) 0, transparent 70%),
-    var(--bg);
+  background: var(--ribbon-shade), url("/ribbon.svg") center / cover, var(--bg);
 }
 
 /* The logo inside an accent ring that turns. */

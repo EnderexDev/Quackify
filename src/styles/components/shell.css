@@ -1,8 +1,3 @@
-/* Shell (layout spec "Layout novo", 04/12/26): under the title bar, left to right, the rail of
-   icons, Your Library, the page and the queue; the player at the bottom from Your Library to the
-   right edge, the rail down to the window's bottom. Floating panels with the kit's gap between
-   them, over the aura. The widths here match NARROW and COMPACT in App.tsx. */
-
 /* Focus from the keyboard: a 2px ring in the accent on every control (Astra palette, 19/12/26),
    the kit's pieces included: kit.css draws theirs in --text so it works in any app, and here the
    accent passes 3:1 in both themes (7.4:1 dark, 5.7:1 light). Text fields keep their own focus
@@ -21,49 +16,24 @@
 }
 
 .shell {
-  --side-w: minmax(220px, 250px);
-  --queue-w: minmax(260px, 290px);
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: var(--kit-rail-w) var(--side-w) minmax(0, 1fr);
-  grid-template-rows: var(--kit-titlebar-h) minmax(0, 1fr) 80px;
-  grid-template-areas:
-    "top top top"
-    "rail side main"
-    "rail player player";
-  gap: var(--gap);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--kit-titlebar-h) minmax(0, 1fr) 56px;
+  grid-template-areas: "top" "main" "player";
+  column-gap: var(--gap);
   height: 100%;
-  padding: 0 var(--gap) var(--gap);
+  padding: 0 var(--gutter) 18px;
 }
 
 .shell.with-queue {
-  grid-template-columns: var(--kit-rail-w) var(--side-w) minmax(0, 1fr) var(--queue-w);
-  grid-template-areas:
-    "top top top top"
-    "rail side main queue"
-    "rail player player player";
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 290px);
+  grid-template-areas: "top top" "main queue" "player player";
 }
 
-/* Ctrl B, or a window below 1100px: Your Library's panel goes, its icons move into the rail. */
-.shell.side-collapsed {
-  grid-template-columns: var(--kit-rail-w) minmax(0, 1fr);
-  grid-template-areas:
-    "top top"
-    "rail main"
-    "rail player";
-}
-
-.shell.side-collapsed.with-queue {
-  grid-template-columns: var(--kit-rail-w) minmax(0, 1fr) var(--queue-w);
-  grid-template-areas:
-    "top top top"
-    "rail main queue"
-    "rail player player";
-}
-
-.rail {
-  grid-area: rail;
+.shell .main, .shell.with-queue .queue {
+  margin-bottom: 12px;
 }
 
 /* Old glass panels still used inside pages and popups. */
@@ -140,13 +110,6 @@
   }
 }
 
-/* Below 1100px the player is compact. */
-@media (max-width: 1099px) {
-  .shell {
-    grid-template-rows: var(--kit-titlebar-h) minmax(0, 1fr) 72px;
-  }
-}
-
 @keyframes fade-in {
   from {
     opacity: 0;
@@ -175,7 +138,7 @@
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
-  background: var(--bg);
+  opacity: .12;
 }
 
 .aura-blobs {

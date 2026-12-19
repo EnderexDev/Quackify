@@ -1,53 +1,62 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import { t } from "../i18n";
+import { carriesSongs } from "../state/drag";
 import { useNav } from "../state/nav";
-import { GridIcon, HeartOutlineIcon, HomeIcon, SearchIcon, SettingsIcon } from "./icons";
-import { RailLibrary } from "./Sidebar";
+import { GridIcon, HeartOutlineIcon } from "./icons";
+import { Sidebar } from "./Sidebar";
+import { onPressAnywhere } from "./WindowControls";
 
-const LIKED_URI = "spotify:collection:tracks";
+type Props = { onSearch: () => void; libraryOpen: boolean; onLibrary: (open: boolean) => void };
 
-/** One icon of the rail: its name in the tooltip and for a screen reader, white while its page is open. */
-function Item({ label, on, onClick, children }: { label: string; on: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button className={`kit-rail-item rail-item ${on ? "on" : ""}`} aria-label={label} title={label} aria-current={on ? "page" : undefined} onClick={onClick}>
-      {children}
-    </button>
-  );
-}
-
-/**
- * The column of icons on the left, from the title bar to the bottom of the window: Home, Search
- * (the palette), Explore and Liked Songs, Settings at the bottom. With Your Library collapsed
- * (Ctrl B, or a window below 1100px) its icons come in under a line: one column of icons.
- */
-export function Rail({ collapsed, onSearch, onExpand }: { collapsed: boolean; onSearch: () => void; onExpand: () => void }) {
+/** The library tree opens under its tab. Drag a song over the tab to reveal playlist targets. */
+export function Tabs({ onSearch, libraryOpen, onLibrary }: Props) {
   const nav = useNav();
-  const route = nav.route;
+  const anchor = useRef<HTMLDivElement>(null);
+  const { page } = nav.route;
+  const liked = nav.route.page === "collection" && nav.route.uri.startsWith("spotify:collection");
+
+  useEffect(() => {
+    if (!libraryOpen) return;
+    const close = onPressAnywhere(e => {
+      if (!anchor.current?.contains(e.target as Node)) onLibrary(false);
+    });
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        e.preventDefault();
+        onLibrary(false);
+        anchor.current?.querySelector("button")?.focus();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => {
+      close();
+      window.removeEventListener("keydown", key);
+    };
+  }, [libraryOpen, onLibrary]);
+
   return (
-    <nav className="rail kit-rail kit-panel" aria-label={t("Pages")}>
-      <Item label={t("Home")} on={route.page === "home"} onClick={() => nav.go({ page: "home" })}>
-        <HomeIcon size={19} />
-      </Item>
-      <Item label={t("Search")} on={route.page === "search"} onClick={onSearch}>
-        <SearchIcon size={19} />
-      </Item>
-      <Item label={t("Explore")} on={route.page === "explore" || route.page === "browse"} onClick={() => nav.go({ page: "explore" })}>
-        <GridIcon size={19} />
-      </Item>
-      <Item label={t("Liked Songs")} on={route.page === "collection" && route.uri.startsWith("spotify:collection")} onClick={() => nav.open(LIKED_URI)}>
-        <HeartOutlineIcon size={19} />
-      </Item>
-      {collapsed ? (
-        <>
-          <span className="kit-rail-sep" />
-          <RailLibrary onExpand={onExpand} />
-        </>
-      ) : (
-        <span className="kit-rail-fill" />
-      )}
-      <Item label={t("Settings")} on={route.page === "settings"} onClick={() => nav.go({ page: "settings" })}>
-        <SettingsIcon size={19} />
-      </Item>
+    <nav className="music-nav" aria-label={t("Pages")}>
+      <div className="tabs">
+        <button aria-current={page === "home" && !libraryOpen ? "page" : undefined}
+          onClick={() => nav.go({ page: "home" })}>{t("Home")}</button>
+        <button aria-current={page === "search" && !libraryOpen ? "page" : undefined}
+          onClick={onSearch} title={t("Search (Ctrl K)")}>{t("Search")}</button>
+        <div ref={anchor}>
+          <button aria-expanded={libraryOpen} aria-current={libraryOpen || page === "library" ? "page" : undefined}
+            title={t("Expand Your Library (Ctrl B)")} onClick={() => onLibrary(!libraryOpen)}
+            onDragEnter={e => { if (carriesSongs(e)) onLibrary(true); }}>
+            {t("Library")}
+          </button>
+          {libraryOpen && <div className="library-pop"><Sidebar /></div>}
+        </div>
+      </div>
+      <button className="round-btn" aria-label={t("Explore")} title={t("Explore")}
+        aria-current={page === "explore" || page === "browse" ? "page" : undefined}
+        onClick={() => nav.go({ page: "explore" })}><GridIcon size={16} /></button>
+      <button className="round-btn" aria-label={t("Liked Songs")} title={t("Liked Songs")}
+        aria-current={liked ? "page" : undefined} onClick={() => nav.open("spotify:collection:tracks")}>
+        <HeartOutlineIcon size={16} />
+      </button>
     </nav>
   );
 }

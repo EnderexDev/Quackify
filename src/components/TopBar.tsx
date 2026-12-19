@@ -1,61 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
-import { useNav, type Route } from "../state/nav";
+import { useNav } from "../state/nav";
 import { toggleCinema, toggleMini } from "../state/windows";
-import { AppLogo, BackIcon, ExpandIcon, ForwardIcon, KeyboardIcon, MiniPlayerIcon, SearchIcon, SettingsIcon } from "./icons";
+import { AppLogo, BackIcon, ExpandIcon, ForwardIcon, KeyboardIcon, MiniPlayerIcon, SettingsIcon } from "./icons";
 import { WindowControls, onPressAnywhere } from "./WindowControls";
+import { Tabs } from "./Rail";
 
-/** The name of the page open, for the path in the title bar: what the route already says, with
- * no request of its own (a page's own title is on the page). */
-function pageName(route: Route): string {
-  switch (route.page) {
-    case "home":
-      return t("Home");
-    case "explore":
-    case "browse":
-      return t("Explore");
-    case "search":
-      return t("Search");
-    case "collection":
-      // Liked Songs: a spotify:collection URI, as normalize.ts reads it.
-      return route.uri.startsWith("spotify:collection")
-        ? t("Liked Songs")
-        : route.uri.startsWith("spotify:album:")
-          ? t("Album")
-          : t("Playlist");
-    case "artist":
-      return t("Artist");
-    case "song":
-      return t("Song");
-    case "settings":
-      return t("Settings");
-    case "user":
-      return t("Profile");
-    case "show":
-      return t("Podcast");
-    case "episode":
-      return t("Episode");
-    case "cards":
-      return route.title ?? t("Show all");
-    case "library":
-      return route.title ?? t("Your Library");
-  }
-}
-
-/**
- * The window's title bar: the logo, back and forward and the path of the page open on the left,
- * the search pill in the middle (it opens the palette), the avatar menu and the window buttons on
- * the right.
- */
 export function TopBar({
   name,
   image,
   onLogout,
   onSearch,
   onShortcuts,
+  libraryOpen,
+  onLibrary,
 }: {
   name: string;
   image: string | null;
+  libraryOpen: boolean;
+  onLibrary: (open: boolean) => void;
   onLogout: () => void;
   onSearch: () => void;
   onShortcuts: () => void;
@@ -72,7 +35,7 @@ export function TopBar({
     <header className="topbar" data-tauri-drag-region>
       <div className="topbar-start" data-tauri-drag-region>
         <div className="brand" data-tauri-drag-region="deep">
-          <AppLogo size={28} />
+          <AppLogo size={23} /> Quackify
         </div>
         <div className="nav-arrows">
           <button className="round-btn" disabled={!nav.canBack} onClick={nav.back} aria-label={t("Back")} title={t("Back")}>
@@ -82,19 +45,8 @@ export function TopBar({
             <ForwardIcon size={16} />
           </button>
         </div>
-        <div className="topbar-crumb" data-tauri-drag-region="deep">
-          <span className="brand-name">Quackify</span>
-          <span className="topbar-crumb-sep" aria-hidden>
-            /
-          </span>
-          <b>{pageName(nav.route)}</b>
-        </div>
       </div>
-      <button className="topbar-search" onClick={onSearch} aria-label={t("Search")} title={t("Search (Ctrl K)")}>
-        <SearchIcon size={15} />
-        <span className="topbar-search-text">{t("What do you want to listen to?")}</span>
-        <kbd className="topbar-hint">Ctrl K</kbd>
-      </button>
+      <Tabs onSearch={onSearch} libraryOpen={libraryOpen} onLibrary={onLibrary} />
       <div className="topbar-right" data-tauri-drag-region>
         <div className="topbar-end" data-tauri-drag-region>
           <button className={`avatar-btn ${menu ? "on" : ""}`} onClick={() => setMenu((m) => !m)} aria-label={t("Account")} aria-haspopup="menu" title={name}>

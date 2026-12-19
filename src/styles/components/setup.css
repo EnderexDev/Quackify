@@ -5,9 +5,7 @@
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background:
-    radial-gradient(ellipse 70% 60% at 50% 42%, color-mix(in srgb, var(--accent) 26%, transparent) 0, transparent 70%),
-    var(--bg);
+  background: linear-gradient(color-mix(in srgb, var(--bg) 68%, transparent) 0 100%), url("/ribbon.svg") center / cover, var(--bg);
   user-select: none;
 }
 

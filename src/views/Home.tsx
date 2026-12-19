@@ -4,6 +4,7 @@ import { locale, t } from "../i18n";
 import { artist, collection, getHome, library, play, show, showEpisodes } from "../api/spotify";
 import { onPressAnywhere } from "../components/WindowControls";
 import type { Card as CardData, Episode, Section } from "../api/types";
+import { CurrentRecord, RecordStage } from "../components/CurrentRecord";
 import { Card, ShelfRow } from "../components/Card";
 import { useContextMenu } from "../components/ContextMenu";
 import { Cover } from "../components/Cover";
@@ -113,7 +114,7 @@ const CONTINUE_SHOWS = 12;
  * local history (state/listening.ts) has no habit for this hour, For now stays out and the
  * shortcuts are a grid on top; once it has one, they move down to a row of their own.
  */
-export function Home({ name }: { name: string }) {
+export function Home({ name, onQueue }: { name: string; onQueue: () => void }) {
   const nav = useNav();
   const layout = useHomeLayout();
   const { data, error, loading, retry } = useAsync(getHome, "home", { refreshWithin: HOME_SWAP_MS });
@@ -122,6 +123,7 @@ export function Home({ name }: { name: string }) {
   // Read once an hour, not on each song: the panel does not reshuffle under the mouse.
   const forNowUris = useMemo(() => (historyReady(log, slot) ? forNow(log, slot) : []), [slot]); // eslint-disable-line react-hooks/exhaustive-deps
   const forNowCards = useContextCards(forNowUris);
+  const hasTrack = usePlayerSelect(p => !!p.track);
   const showHighlight = !layout.hidden.includes(HIGHLIGHT_ID);
   // Continue's first item is the highlight's wide card too: read while either row shows.
   const continuing = useContinuing(!layout.hidden.includes(CONTINUE_ID) || showHighlight, log);
@@ -138,9 +140,11 @@ export function Home({ name }: { name: string }) {
   // Counted on the cards that can still show: one that failed to load does not keep it up.
   const hasForNow = forNowUris.filter((u) => forNowCards.get(u) !== null).length >= FOR_NOW_MIN;
 
+  const recommendation = [...shortcuts, ...sections.flatMap(s => s.cards), ...picks]
+    .find(c => (c.kind === "album" || c.kind === "playlist") && c.image);
   const rows: Row[] = [
     // With nothing to continue and no history, it is not there at all; a hidden one stays listed.
-    ...(continuing.length || heard || !showHighlight ? [{ id: HIGHLIGHT_ID, title: t("Highlights"), type: "highlight" as const }] : []),
+    ...(hasTrack || recommendation || continuing.length || heard || !showHighlight ? [{ id: HIGHLIGHT_ID, title: t("Highlights"), type: "highlight" as const }] : []),
     ...(hasForNow ? [{ id: FOR_NOW_ID, title: t("For now"), type: "forNow" as const }] : []),
     // A hidden Continue reads nothing, but stays listed so Customize can bring it back.
     ...(continuing.length || layout.hidden.includes(CONTINUE_ID) ? [{ id: CONTINUE_ID, title: t("Continue"), type: "continue" as const }] : []),
@@ -166,9 +170,16 @@ export function Home({ name }: { name: string }) {
     </div>
   );
   const gridUnderHighlight = shown[0]?.type === "highlight";
+  const record = (hasTrack || continuing.length || recommendation) ? (
+    <CurrentRecord onQueue={onQueue}>
+      {continuing.length ? <ResumeRecord item={continuing[0]} /> :
+        recommendation && <SuggestedRecord card={recommendation} />}
+    </CurrentRecord>
+  ) : null;
 
   return (
     <div className="page home">
+      {gridUnderHighlight && record}
       <div className="home-head">
         <h1 className="kit-title home-title">{greet(data.greeting, firstName)}</h1>
         <div className="home-customize">
@@ -183,7 +194,8 @@ export function Home({ name }: { name: string }) {
       {shown.map((r) =>
           r.type === "highlight" ? (
             <Fragment key={r.id}>
-              <Highlight item={continuing[0] ?? null} heard={heard} />
+              {!gridUnderHighlight && record}
+              <Highlight item={hasTrack ? continuing[0] ?? null : null} heard={heard} />
               {gridUnderHighlight && grid}
             </Fragment>
           ) : r.type === "forNow" ? (
@@ -221,6 +233,25 @@ export function Home({ name }: { name: string }) {
           ),
       )}
     </div>
+  );
+}
+
+function ResumeRecord({ item }: { item: Halfway }) {
+  const h = useHalfway(item);
+  return (
+    <RecordStage title={h.title} subtitle={h.sub} image={h.image} label={t("Continue listening")}
+      playing={h.playing} action={h.playing ? t("Pause") : t("Continue")}
+      onPlay={h.play} onOpen={h.open} onMore={h.menu} />
+  );
+}
+
+function SuggestedRecord({ card }: { card: CardData }) {
+  const nav = useNav();
+  const menu = useContextMenu();
+  return (
+    <RecordStage title={card.title} subtitle={card.subtitle} image={card.image} label={t("picked by Spotify")}
+      action={t("Play")} onPlay={() => play.context(card.uri).catch(toast)}
+      onOpen={() => nav.open(card.uri, card.title)} onMore={cardMenuHandler(card, nav, menu)} />
   );
 }
 

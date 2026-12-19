@@ -1,6 +1,7 @@
 // Portuguese for the shell: title bar, rail, avatar menu. Keys are the English in the code.
 export default {
   "Home": "Início",
+  "Library": "Biblioteca",
   "Explore": "Explorar",
   "Back": "Voltar",
   "Minimize": "Minimizar",
@@ -9,7 +10,6 @@ export default {
   "Pages": "Páginas",
   "Search": "Buscar",
   "Search (Ctrl K)": "Buscar (Ctrl K)",
-  "What do you want to listen to?": "O que tu quer ouvir?",
   "Account": "Conta",
   "Spotify Premium": "Spotify Premium",
   "Settings": "Configurações",

@@ -7,7 +7,7 @@
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  padding: 0 0 0 4px;
+  padding: 0;
   min-width: 0;
 }
 
@@ -22,7 +22,10 @@
   display: flex;
   align-items: center;
   flex: none;
-  /* The arrows line up with the rail's middle. */
+  font-size: 16px;
+  font-weight: 850;
+  letter-spacing: -.7px;
+  gap: 7px;
   margin-right: 4px;
 }
 
@@ -76,70 +79,24 @@
   border-radius: var(--kit-r-btn);
 }
 
-/* "Quackify / Home": the page open bright, the rest dimmed. */
-.topbar-crumb {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  margin-left: 4px;
-  color: var(--muted);
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
-.topbar-crumb b {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--text);
-  font-weight: 600;
-}
-
-/* The search, a pill in the middle of the window: a click opens the palette. */
-.topbar-search {
+.music-nav {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: clamp(240px, 30vw, 400px);
-  height: 30px;
-  padding: 0 6px 0 12px;
-  border-radius: var(--r-pill);
-  border: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 12.5px;
-  transition:
-    color var(--t-fast),
-    background var(--t-fast);
+  gap: 7px;
 }
-
-.topbar-search:hover {
-  color: var(--text);
-  background: var(--surface-3);
+.music-nav .round-btn { background: var(--nav); color: var(--text) }
+.music-nav .round-btn[aria-current] { color: var(--accent) }
+.library-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 8;
+  width: min(390px, 90vw);
+  height: min(600px, calc(100vh - var(--kit-titlebar-h) - 100px));
 }
-
-.topbar-search svg {
-  flex: none;
-}
-
-.topbar-search-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.topbar-search .topbar-hint {
-  flex: none;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: none;
-  font-size: 11px;
-  font-weight: 600;
-}
+.library-pop .sidebar { height: 100%; background: var(--glass-strong) }
 
 .topbar-right {
   display: flex;

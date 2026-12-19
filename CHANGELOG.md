@@ -9,6 +9,7 @@ line under [Unreleased], and `npm run release` turns that section into the versi
 
 ### Changed
 
+- Home puts the current cover and queue above the library shelves. The main tabs sit in the title bar, with a compact player below.
 - The accent is now the pink of the icon, in place of yellow: on the play buttons, the song's progress, what is playing, the like heart, a selected song (with a bar on its left edge) and the dot of a control that is on. The light theme uses a deeper pink with white on it.
 - The keyboard focus ring is a visible pink outline on every control.
 - Quackify Dev uses the same colours as Quackify and shows a "DEV" tag next to the logo.

@@ -5,19 +5,19 @@
   color-scheme: dark;
 
   /* Colours */
-  --bg: #0a0a0c;
-  --glass: rgba(14, 14, 18, 0.58);
-  --glass-strong: rgba(20, 20, 26, 0.86);
+  --bg: #100e18;
+  --glass: #191622dc;
+  --glass-strong: #1c1826f5;
   --surface-2: rgba(255, 255, 255, 0.08);
   --surface-3: rgba(255, 255, 255, 0.14);
-  --line: rgba(255, 255, 255, 0.08);
-  --text: #f6f4ee;
-  --muted: #9a978f;
+  --line: #ffffff21;
+  --text: #f5f5f7;
+  --muted: #c1bdce;
   /* The accent (Astra palette, 19/12/26): the pink of the icon's bars, on the primary action,
-     what plays, the track's progress, a selection and the focus ring. Dark: #ff68b5 with near
+     what plays, the track's progress, a selection and the focus ring. Dark: #ff75b6 with near
      black on it (6.9:1), 7.6:1 as a ring or text on --bg. --accent-2 is the hover, --accent-press
      the press; the gold stays in the logo's ribbon. */
-  --accent: #ff68b5;
+  --accent: #ff75b6;
   --accent-2: #ff86c4;
   --accent-press: #e8559f;
   --on-accent: #17181c;
@@ -107,7 +107,7 @@
 .playerbar,
 .mini,
 .cinema {
-  --accent: #ff68b5;
+  --accent: #ff75b6;
   --accent-2: #ff86c4;
   --accent-press: #e8559f;
   --on-accent: #17181c;

@@ -533,3 +533,93 @@
     --cols: 6;
   }
 }
+
+/* The stage sizes itself from the page column, including when the queue is open. */
+.page.home { padding-top: 0 }
+.record {
+  container: record / inline-size;
+  margin: 0 -10px 24px;
+  font-size: 12px;
+}
+.record:empty { display: none }
+.record-stage {
+  display: flex;
+  position: relative;
+  align-items: center;
+  height: clamp(196px, 21.3cqw, 264px);
+  padding: 0 10px 6px;
+}
+.record-copy { width: 58%; min-width: 0 }
+.record-label, .record-actions, .record-play, .record-heading, .record-heading button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.record-label {
+  font: 700 10px Consolas, monospace;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.record-title, .record-sub, .record-next b, .record-next span {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.record-title {
+  font-size: clamp(38px, 6.5cqw, 74px);
+  line-height: 1.04;
+  letter-spacing: -.063em;
+  font-weight: 800;
+  margin: 7px 0;
+}
+.record-sub { font-size: 13px; font-weight: 550 }
+.record-actions { margin-top: 17px }
+.record-play {
+  border-radius: 40px;
+  padding: 10px 17px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 12px;
+  font-weight: 800;
+}
+.record-play:hover { background: var(--accent-2) }
+.sleeve {
+  width: clamp(158px, 18.6cqw, 223px);
+  position: absolute;
+  right: 17%;
+  transform: rotate(-7deg);
+  isolation: isolate;
+  filter: drop-shadow(0 11px 14px #12041777);
+}
+.sleeve .cover { display: block; width: 100%; aspect-ratio: 1; border-radius: 7px }
+.sleeve .cover-empty { display: grid; background: var(--glass-strong) }
+.vinyl {
+  position: absolute;
+  top: 1%;
+  left: 42%;
+  width: 98%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle,#241920 0 2%,var(--accent) 2.4% 19%,#242027 19.5% 21%,transparent 21.5%),
+    repeating-radial-gradient(circle,#0004 0px,transparent 1px,#fff1 2px),
+    conic-gradient(#101015,#39313c,#0d0c0f 18%,#16131b 32%,#57505c 42%,#0a090e 50%,#242328 78%,#08070b);
+  z-index: -1;
+  border: 1px solid #fff3;
+  transition: left var(--t-mid) var(--ease-out);
+}
+.sleeve:hover .vinyl { left: 51% }
+.record-heading { justify-content: space-between; margin-bottom: 6px }
+.record-heading h2 { font-size: 16px; letter-spacing: -.52px; margin: 0; font-weight: 750 }
+.record-heading button { color: var(--muted); font-size: 11px }
+.record-heading button:hover { color: var(--text) }
+.record-next { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 10px }
+.record-next button { text-align: left; min-width: 0 }
+.record-next .cover { width: 100%; height: auto; aspect-ratio: 1.65; object-fit: cover; border-radius: 9px; margin-bottom: 6px; border: 1px solid var(--line) }
+.record-next button:hover .cover { border-color: var(--accent) }
+.record-next b { font-size: 12px; font-weight: 750 }
+.record-next span { color: var(--muted); font-size: 11px }

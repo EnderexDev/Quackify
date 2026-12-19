@@ -20,7 +20,7 @@ import { LikeButtonView } from "./LikeButton";
 const SHOWN = 30;
 
 /** Names and covers for the tracks of \`list\`, fetched as they show up. */
-function useTrackInfo(list: QueuedTrack[]) {
+export function useTrackInfo(list: QueuedTrack[]) {
   const key = list.map((q) => q.uri).join(",");
   const [info, setInfo] = useState<Map<string, NowPlaying>>(new Map());
   useEffect(() => {
