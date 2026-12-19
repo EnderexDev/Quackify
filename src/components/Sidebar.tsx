@@ -203,7 +203,7 @@ export function Sidebar() {
 
 /**
  * Your Library collapsed (Ctrl B, or a window below 1100px), inside the rail: the button that
- * expands it, the pinned covers (the one playing with the yellow ring), one icon per kind, and New
+ * expands it, the pinned covers (the one playing with the accent ring), one icon per kind, and New
  * playlist. Liked Songs is already one of the rail's own icons. Scrolls when the window is short.
  */
 export function RailLibrary({ onExpand }: { onExpand: () => void }) {

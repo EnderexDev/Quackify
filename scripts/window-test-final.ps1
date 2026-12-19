@@ -15,7 +15,9 @@
 #   - one title style (.kit-title: weight, font, colour, its dim part's colour) on every page
 #   - pills one height everywhere
 #   - one card look: no Card or TrackList with the card look inside a .kit-card with it too
-#   - the accent only on what is playing, the main play button and the like heart
+#   - the accent only on what is playing, the main play button, the like heart, the player's play
+#     and the song's progress, a selected row and the dot of a control that is on (Astra palette,
+#     19/12/26)
 #   - .search-tabs is a floating pill bar, not a band across the column
 # And at 1280 dark: navigation by the rail, back and forward (title bar path, page, open icon),
 # and a playing row (FakePlayRow) on a playlist, an album and Liked Songs. Captures for the
@@ -79,6 +81,9 @@ $script:finAudit = @'
     if (e.closest('.track-row.current, .queue-row.current, .side-leaf.playing, .side-pin.playing, .side-pin-big.playing, .episode-row.current, .peek-track.current, .devices-now-name, .eq, .episode-play.on')) return 'playing';
     if (e.closest('.like-btn, .row-like, .pb-like, .save-heart, .pill-btn.liked, .like-burst') || (e.closest('svg.accent'))) return 'heart';
     if (e.closest('.play-button, .top-play')) return 'play';
+    if (e.closest('.pb-play, .playerbar .progress')) return 'player';
+    if (e.closest('.track-row.selected')) return 'selection';
+    if (e.closest('.icon-btn.on')) return 'on';
     return 'other';
   };
   const hits = [];

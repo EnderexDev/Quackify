@@ -139,7 +139,7 @@
   margin: 16px 0 14px;
 }
 
-/* A rounded glass button with an icon and a label; .liked is the yellow of a liked song. */
+/* A rounded glass button with an icon and a label; .liked is the accent of a liked song. */
 .pill-btn {
   display: inline-flex;
   align-items: center;

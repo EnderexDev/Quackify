@@ -221,7 +221,7 @@
   background: color-mix(in srgb, var(--text) 30%, transparent);
 }
 
-/* The most heard day: white, as the yellow is kept for what plays and the main play. */
+/* The most heard day: white, as the accent is kept for what plays and the main play. */
 .home-week i.top {
   background: var(--text);
 }

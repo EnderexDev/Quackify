@@ -130,7 +130,7 @@
 }
 
 /* Figma "seletor de aparelhos": a 250px glass card like the menus; where it plays on top in
-   yellow (green when it is another device), then the others with an 18px icon. */
+   in the accent (green when it is another device), then the others with an 18px icon. */
 .devices-pop {
   position: absolute;
   right: -40px;

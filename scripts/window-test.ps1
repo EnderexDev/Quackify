@@ -82,6 +82,8 @@ param(
   # "collections": the collection pages (CollectionsRun, window-test-collections.ps1).
   # "final": every page side by side in the final shell: one title style, one pill height, one card
   # look, the accent audit, navigation and a playing row (FinalRun, window-test-final.ps1).
+  # "brand": the logo of the build, the Dev mark, the accent on a pink cover, a selected song, a
+  # focus ring, Settings > About and the mini player's window (BrandRun, window-test-brand.ps1).
   [string[]]$Screens = @("shell", "splash", "login", "webbar", "crash", "layout", "rail", "player", "home", "entry", "settings", "overlays", "browse", "collections", "final", "outside"),
   [switch]$SkipExtras,
   [switch]$CloseToTrayOff,
@@ -1566,9 +1568,11 @@ JSON.stringify((() => {
     Check "player" "$tag nothing cut" ($g.clipped.Count -eq 0) "cut: $($g.clipped -join ', ')"
     Check "player" "$tag player radius 22 (its own; panels 20), kit shadow" ($g.radius -eq "22px" -and $g.shadow -eq $g.kitShadow) "radius $($g.radius), shadow '$($g.shadow)' (rail '$($g.kitShadow)')"
     $heart = @($g.yellow | ? { $_ -match "^like-btn" })
-    $other = @($g.yellow | ? { $_ -notmatch "^like-btn" })
+    # The accent (pink since 19/12/26): the heart, the play button, the song's progress and the dot
+    # of a control that is on; nothing else in the bar.
+    $other = @($g.yellow | ? { $_ -notmatch "^(like-btn|pb-play|slider-fill|slider-thumb|icon-btn\.on)" })
     $wantHeart = $e.kind -ne "episode"
-    Check "player" "$tag only the heart yellow" ($other.Count -eq 0 -and [bool]$heart.Count -eq $wantHeart) "yellow ($($g.accent)): $(($g.yellow -join ', '))"
+    Check "player" "$tag accent only on heart, play, progress" ($other.Count -eq 0 -and [bool]$heart.Count -eq $wantHeart) "yellow ($($g.accent)): $(($g.yellow -join ', '))"
     $grey = $g.before -match "saturate\(0\)"
     Check "player" "$tag colour from the cover" ($g.beforeBg -match "gradient" -and $g.aura -notmatch "^hsl\(258 45% 26%\)$" -and $grey -eq [bool]($e.paused -or $e.remote)) "aura $($g.aura) / $($g.aura2), filter $($g.before)"
     $times = @($g.times)
@@ -2637,6 +2641,7 @@ JSON.stringify(Object.fromEntries([['jam-pop', '18px'], ['tooltip', '10px'], ['s
     if ($Screens -contains "browse") { BrowseRun }
     if ($Screens -contains "outside") { OutsideRun }
     if ($Screens -contains "collections") { . (Join-Path $PSScriptRoot "window-test-collections.ps1"); CollectionsRun }
+    if ($Screens -contains "brand") { . (Join-Path $PSScriptRoot "window-test-brand.ps1"); BrandRun }
     if ($Screens -contains "final") { . (Join-Path $PSScriptRoot "window-test-final.ps1"); FinalRun }
     if (-not $SkipExtras) { ShellExtras }
   }

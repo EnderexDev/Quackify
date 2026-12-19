@@ -26,6 +26,21 @@
   margin-right: 4px;
 }
 
+/* Quackify Dev: a "DEV" tag beside the logo, in the colours of the icon's code badge (the same
+   palette otherwise, tokens.css). Text, so it reads at every width, the narrow one included. */
+:root.dev .brand::after {
+  content: "DEV";
+  margin-left: 6px;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: #a2ff48;
+  color: #10221a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+}
+
 .nav-arrows {
   display: flex;
   gap: 6px;

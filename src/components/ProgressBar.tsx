@@ -37,7 +37,9 @@ const LIVE_ADAPT = 0.0015;
 /** Live: a band whose loudest stays under this is silence (the top octave of many songs). */
 const LIVE_QUIET = 0.08;
 
-const PLAYED = "rgba(255, 255, 255, 0.95)";
+/** What has played: the accent, read from the bar's panel (tokens.css pins the dark pink on the
+ * player bar, the mini player and the cinema); this when there is none. */
+const PLAYED = "#ff68b5";
 const AHEAD = "rgba(255, 255, 255, 0.32)";
 
 /** `version` goes up with every change to `bins`, so the drawing knows when to redraw. */
@@ -142,6 +144,7 @@ export function ProgressBar({
     const c = canvas.current;
     const ctx = c?.getContext("2d");
     if (!c || !ctx) return;
+    const playedColor = getComputedStyle(c).getPropertyValue("--accent").trim() || PLAYED;
     let heights = new Float32Array(0);
     const range = { lo: new Float32Array(0), hi: new Float32Array(0), out: new Float32Array(0) };
     let sounding = false;
@@ -171,7 +174,7 @@ export function ProgressBar({
           shown = inputs;
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, w, h);
-          drawWave(ctx, w, h, played, wv);
+          drawWave(ctx, w, h, played, wv, playedColor);
         }
         return playing;
       }
@@ -196,7 +199,7 @@ export function ProgressBar({
       drawnAt = now;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const loud = drawLive(ctx, w, h, played, heights, bands, ticks);
+      const loud = drawLive(ctx, w, h, played, heights, bands, ticks, playedColor);
       shown = loud ? "" : "idle";
       // While there is sound the bars are the bar; without it, the line comes back.
       if (loud !== sounding) {
@@ -265,7 +268,7 @@ function waveTop(wv: Wave | null): number {
  * after its intro, and that still shows, while a quieter intro stays near half the height
  * rather than vanishing. A short stub where it has not been heard yet.
  */
-function drawWave(ctx: CanvasRenderingContext2D, w: number, h: number, played: number, wv: Wave | null) {
+function drawWave(ctx: CanvasRenderingContext2D, w: number, h: number, played: number, wv: Wave | null, playedColor: string) {
   const bins = wv?.bins ?? null;
   const top = waveTop(wv);
   const step = w / WAVE_BINS;
@@ -287,7 +290,7 @@ function drawWave(ctx: CanvasRenderingContext2D, w: number, h: number, played: n
       }
       ctx.roundRect(x, mid - bh / 2, bar, bh, Math.min(halfBar, bh / 2));
     }
-    ctx.fillStyle = wantPlayed ? PLAYED : AHEAD;
+    ctx.fillStyle = wantPlayed ? playedColor : AHEAD;
     ctx.fill();
   }
 }
@@ -338,6 +341,7 @@ function drawLive(
   bands: Float32Array | null,
   /** 60ths of a second since the last frame. */
   ticks: number,
+  playedColor: string,
 ): boolean {
   const half = heights.length;
   const step = w / (half * 2);
@@ -384,7 +388,7 @@ function drawLive(
       const xRight = center + k * step + offset;
       if ((xRight + halfBar <= played) === wantPlayed) ctx.roundRect(xRight, y, bar, bh, r);
     }
-    ctx.fillStyle = wantPlayed ? PLAYED : AHEAD;
+    ctx.fillStyle = wantPlayed ? playedColor : AHEAD;
     ctx.fill();
   }
   return true;

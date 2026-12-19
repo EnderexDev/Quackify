@@ -4,11 +4,13 @@
   outline: none;
 }
 
-/* A selected row: lighter, with its own border; the 2px between rows keeps them apart. */
+/* A selected row: a faint pink fill, a pink border and a 3px accent bar on its left edge (the
+   indicator that reads without the colour of the fill); the 2px between rows keeps them apart. */
 .track-row.selected,
 .track-row.selected:hover {
-  background: color-mix(in srgb, var(--text) 12%, transparent);
-  border-color: color-mix(in srgb, var(--text) 18%, transparent);
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* A selected row shows a ticked box where its number was. */
@@ -21,8 +23,8 @@
   width: 18px;
   height: 18px;
   border-radius: 5px;
-  background: var(--text);
-  color: var(--bg);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 .track-row.selected .num,

@@ -181,7 +181,7 @@ export const MusicIcon = (p: P) => (
   </Icon>
 );
 
-/** Quackify's logo, the app icon: gold, green in Quackify Dev (the "dev" class on <html>, base.css). */
+/** Quackify's logo, the app icon: with the green code badge in Quackify Dev (the "dev" class on <html>, base.css). */
 /** Without `size`, its box comes from `className` (the mini player's cover slot). */
 export const AppLogo = ({ size, className = "" }: { size?: number; className?: string }) => (
   <span className={`app-logo ${className}`} style={size ? { width: size, height: size } : undefined} aria-hidden />

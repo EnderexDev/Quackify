@@ -54,7 +54,7 @@ export function SaveButton({ uri, kind }: { uri: string; kind: "album" | "playli
   const [saved, toggle] = useSaved(uri);
   const follows = kind === "artist" || kind === "show";
   const label = follows ? (saved ? t("Following") : t("Follow")) : saved ? t("Saved") : t("Save");
-  // Albums and playlists save with a heart, white (yellow stays for liked songs).
+  // Albums and playlists save with a heart, white (the accent stays for liked songs).
   if (!follows) {
     const name = saved ? t("Remove from Your Library") : t("Save to Your Library");
     return (

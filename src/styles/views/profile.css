@@ -44,7 +44,7 @@
 }
 
 /* 120px at 1280, growing with the window. The letter of a profile with no photo sits on light
-   glass: the yellow is kept for what plays, the main play and the heart. */
+   glass: the accent is kept for what plays, the main play and the heart. */
 .profile-hero .avatar,
 .profile-avatar {
   width: clamp(120px, 11vw, 200px);

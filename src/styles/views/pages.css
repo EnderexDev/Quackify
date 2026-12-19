@@ -284,3 +284,8 @@
   transform: scale(1.06);
   background: var(--accent-2);
 }
+
+.play-button:active {
+  transform: scale(0.97);
+  background: var(--accent-press);
+}

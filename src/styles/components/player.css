@@ -194,7 +194,7 @@
   color: var(--text);
 }
 
-/* On (shuffle, repeat, the open panel): white with a dot under it. Yellow is kept for what plays. */
+/* On (shuffle, repeat, the open panel): white, with a dot in the accent under it. */
 .icon-btn.on {
   color: var(--text);
 }
@@ -206,23 +206,31 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: currentColor;
+  background: var(--accent);
 }
 
 .pb-play {
   width: 40px;
   height: 40px;
   border-radius: 50%;
-  background: #f6f4ee;
-  color: #111;
+  background: var(--accent);
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
-  transition: transform var(--t-fast) var(--ease-spring);
+  transition:
+    transform var(--t-fast) var(--ease-spring),
+    background var(--t-fast);
 }
 
 .pb-play:not(:disabled):hover {
   transform: scale(1.07);
+  background: var(--accent-2);
+}
+
+.pb-play:not(:disabled):active {
+  transform: scale(0.97);
+  background: var(--accent-press);
 }
 
 /* Episode chips: the sleep timer (and the speed, once there is one). */
@@ -492,6 +500,12 @@
 }
 
 /* ---- Progress bar: Simple, Wave and Live (ProgressBar.tsx) ---- */
+
+/* The song's progress is the accent (the volume stays white); the canvas bars read it too. */
+.progress .slider-fill,
+.progress .slider-thumb {
+  background: var(--accent);
+}
 
 .progress {
   position: relative;

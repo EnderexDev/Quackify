@@ -1,5 +1,5 @@
 // Quackify Dev (npm run app:dev, identifier dev.enderex.quackify.dev) puts "dev" on <html>, and
-// tokens.css swaps the gold accent for the green of its icon, like Quack Dev does.
+// its icon (code badge), favicon and the "DEV" tag in the title bar tell it apart; the palette is the same.
 import { getIdentifier } from "@tauri-apps/api/app";
 
 getIdentifier()

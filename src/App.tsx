@@ -509,7 +509,7 @@ function Login({ onLoggedIn, onWebPlayer }: { onLoggedIn: (s: Status) => void; o
 
   return (
     <div className="login">
-      {/* Two floating cards on the yellow aura: the login, and the way in for Free accounts. */}
+      {/* Two floating cards on the accent aura: the login, and the way in for Free accounts. */}
       <div className="login-card kit-card">
         <AppLogo size={88} className="login-logo" />
         <h1>Quackify</h1>

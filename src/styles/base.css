@@ -91,7 +91,7 @@ h2 {
   background-color: var(--scrollbar-hover);
 }
 
-/* The logo (AppLogo): the app icon, gold; green in Quackify Dev (class from state/flavor.ts). */
+/* The logo (AppLogo): the app icon; with its green code badge in Quackify Dev (class from state/flavor.ts). */
 .app-logo {
   display: inline-block;
   flex: none;

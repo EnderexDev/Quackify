@@ -424,16 +424,24 @@
   width: 52px;
   height: 52px;
   border-radius: 50%;
-  background: #f6f4ee;
-  color: #111;
+  background: var(--accent);
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
-  transition: transform var(--t-fast) var(--ease-spring);
+  transition:
+    transform var(--t-fast) var(--ease-spring),
+    background var(--t-fast);
 }
 
 .cinema-play:not(:disabled):hover {
   transform: scale(1.06);
+  background: var(--accent-2);
+}
+
+.cinema-play:not(:disabled):active {
+  transform: scale(0.97);
+  background: var(--accent-press);
 }
 
 .cinema-sizes {

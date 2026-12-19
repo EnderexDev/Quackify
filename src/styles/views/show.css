@@ -145,7 +145,7 @@
   transform: scale(1.06);
 }
 
-/* The episode playing gets the yellow play, as the one playing everywhere. */
+/* The episode playing gets the accent play, as the one playing everywhere. */
 .episode-play.on {
   background: var(--accent);
   color: var(--on-accent);

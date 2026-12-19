@@ -13,9 +13,17 @@
   --line: rgba(255, 255, 255, 0.08);
   --text: #f6f4ee;
   --muted: #9a978f;
-  --accent: #ffd84d;
-  --accent-2: #ffb800;
-  --on-accent: #1a1400;
+  /* The accent (Astra palette, 19/12/26): the pink of the icon's bars, on the primary action,
+     what plays, the track's progress, a selection and the focus ring. Dark: #ff68b5 with near
+     black on it (6.9:1), 7.6:1 as a ring or text on --bg. --accent-2 is the hover, --accent-press
+     the press; the gold stays in the logo's ribbon. */
+  --accent: #ff68b5;
+  --accent-2: #ff86c4;
+  --accent-press: #e8559f;
+  --on-accent: #17181c;
+  /* A selected row: a faint pink fill, the indicator in the accent itself. */
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 45%, transparent);
   --green: #29d39a;
   --danger: #ff6b6b;
   --scrim: rgba(0, 0, 0, 0.5);
@@ -77,8 +85,11 @@
   --text: #17150f;
   /* 4.5 on glass over the darkest aura (it was #6b675e, 4.1). */
   --muted: #625e55;
-  --accent: #f2b705;
-  --accent-2: #d99a00;
+  /* #bb1261 with white on it (6.2:1), 5.6:1 as text or a ring on --bg. */
+  --accent: #bb1261;
+  --accent-2: #a30f55;
+  --accent-press: #8a0c48;
+  --on-accent: #ffffff;
   --scrim: rgba(20, 18, 12, 0.35);
   /* The kit's panels (kit.css). */
   --kit-shadow-color: rgba(0, 0, 0, 0.1);
@@ -88,15 +99,16 @@
   --shadow-popup: 0 20px 50px rgba(0, 0, 0, 0.18);
 }
 
-/* Quackify Dev (class from state/flavor.ts): the green of its icon and of Quack Dev where the
-   official app is gold. */
-:root.dev {
-  --accent: #5ee36a;
-  --accent-2: #2fbf4a;
-  --on-accent: #0f3d16;
-}
+/* Quackify Dev (class from state/flavor.ts) keeps the same palette: its icon's green code badge
+   and the "Dev" tag in the title bar (topbar.css) are what tell it apart. */
 
-:root.dev[data-theme="light"] {
-  --accent: #2fbf4a;
-  --accent-2: #1f8a3a;
+/* The panels that stay dark in both themes (the player bar, the mini player, the cinema) take
+   the dark accent: the light one would sit on their dark colour at 2.5:1. */
+.playerbar,
+.mini,
+.cinema {
+  --accent: #ff68b5;
+  --accent-2: #ff86c4;
+  --accent-press: #e8559f;
+  --on-accent: #17181c;
 }

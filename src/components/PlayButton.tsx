@@ -1,7 +1,7 @@
 import { t } from "../i18n";
 import { PauseIcon, PlayIcon } from "./icons";
 
-/** The round yellow play button. */
+/** The round play button, in the accent. */
 export function PlayButton({
   playing,
   onClick,

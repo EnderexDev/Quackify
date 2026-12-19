@@ -188,7 +188,7 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* Play is the screen's main play: yellow. */
+/* Play is the screen's main play: the accent. */
 .peek-btn.play {
   background: var(--accent);
   border-color: transparent;
@@ -197,6 +197,10 @@
 
 .peek-btn.play:hover {
   background: var(--accent-2);
+}
+
+.peek-btn.play:active {
+  background: var(--accent-press);
 }
 
 .peek-tracks {

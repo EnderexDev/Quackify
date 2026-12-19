@@ -1,6 +1,6 @@
 /* Login, splash, spinner, toasts */
 
-/* Splash and login sit in a yellow aura, as in the Figma. */
+/* Splash and login sit in an aura of the accent. */
 .splash,
 .login {
   height: 100%;
@@ -15,7 +15,7 @@
     var(--bg);
 }
 
-/* The logo inside a yellow ring that turns. */
+/* The logo inside an accent ring that turns. */
 .splash-ring {
   position: relative;
   display: grid;
@@ -234,6 +234,11 @@
 .primary:not(:disabled):hover {
   background: var(--accent-2);
   transform: scale(1.03);
+}
+
+.primary:not(:disabled):active {
+  background: var(--accent-press);
+  transform: scale(0.98);
 }
 
 .secondary {

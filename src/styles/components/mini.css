@@ -140,16 +140,24 @@
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  background: #f6f4ee;
-  color: #111;
+  background: var(--accent);
+  color: var(--on-accent);
   display: grid;
   place-items: center;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3);
-  transition: transform var(--t-fast) var(--ease-spring);
+  transition:
+    transform var(--t-fast) var(--ease-spring),
+    background var(--t-fast);
 }
 
 .mini-play:not(:disabled):hover {
   transform: scale(1.07);
+  background: var(--accent-2);
+}
+
+.mini-play:not(:disabled):active {
+  transform: scale(0.97);
+  background: var(--accent-press);
 }
 
 .mini-pin.on::after {
