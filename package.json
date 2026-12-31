@@ -12,6 +12,7 @@
     "app:build": "tauri build",
     "app:dev-build": "tauri build --config src-tauri/tauri.dev.conf.json --config src-tauri/tauri.dev-install.conf.json",
     "i18n:check": "node scripts/i18n-check.mjs",
+    "test:changed": "node scripts/test-changed.mjs",
     "release": "node scripts/release.mjs"
   },
   "dependencies": {
